@@ -581,9 +581,20 @@ do_srchfor:
         zerrsm = "SuperC error"
         zerrlm = "DSLF028 SuperC ended with rc="supcrc "for" dsn
       end
-      "CONTROL DISPLAY SAVE"
-      "BROWSE FILE(OUTDD)"
-      "CONTROL DISPLAY RESTORE"
+      /* This ISPF level's BROWSE has no FILE keyword -- go through   */
+      /* LMINIT on the DD and browse the data id instead.             */
+      "LMINIT DATAID(SFID) DDNAME(OUTDD)"
+      if rc = 0 then do
+        "CONTROL DISPLAY SAVE"
+        "BROWSE DATAID(&SFID)"
+        "CONTROL DISPLAY RESTORE"
+        "LMFREE DATAID(&SFID)"
+      end
+      else do
+        failed = 1
+        zerrsm = "DSLF034"
+        zerrlm = "Unable to open SuperC listing for browse - rc="rc
+      end
     end
   end
 
