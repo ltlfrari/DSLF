@@ -1,0 +1,731 @@
+/* REXX */
+/*------------------------------------------------------------------*/
+/* DSLF     - Data Set List Facility                                */
+/*                                                                  */
+/* Presents a scrollable, persistent list of data set names,        */
+/* similar in spirit to the ISRUDSL0 Data Set List Utility          */
+/* results panel. Each line has a command input field on the        */
+/* left where the following line commands are recognized:           */
+/*                                                                  */
+/*   B    - Browse the data set                                     */
+/*   V    - View the data set                                       */
+/*   E    - Edit the data set                                       */
+/*   SF   - Search the data set (every member of a PDS) for a       */
+/*          string using SuperC (ISRSUPC) and browse the listing.   */
+/*          Used because this ISPF level has no SRCHFOR command     */
+/*          or option 3.4 SF. A popup (panel DSLFPS) asks for the   */
+/*          string and the ignore-case and whole-word options.      */
+/*   D    - Delete the row from the list (does not touch the        */
+/*          data set itself)                                        */
+/*   M    - Mark this row to be moved                               */
+/*   A/AF - Move the marked (M) row to just after this row          */
+/*   BF   - Move the marked (M) row to just before this row         */
+/*                                                                  */
+/* To move an entry: first enter M next to it and press Enter       */
+/* (this just marks it -- the list is unchanged). Then, on the      */
+/* redisplayed list, enter A/AF or BF next to the row you want      */
+/* it moved after/before and press Enter again to perform the       */
+/* move. M and A/AF/BF must be two separate Enters, not entered     */
+/* together on one screen. BF on the trailing blank row moves       */
+/* the entry to the end of the list; A/AF on the blank row is       */
+/* invalid, since nothing follows it.                               */
+/*                                                                  */
+/* Entering a data set name on the blank row at the bottom of       */
+/* the list adds it to the list; a fresh blank row always           */
+/* follows the last real entry so there is always somewhere to      */
+/* type a new name.                                                 */
+/*                                                                  */
+/* The list of data sets is kept in ISPF table DSLFTBL, saved to    */
+/* the table library allocated to ddname ISPTABL, so it persists    */
+/* across DSLF invocations and across ISPF sessions. The table      */
+/* is re-saved after every add, delete or move, and again on        */
+/* exit, so an abend or a lost session costs at most the last       */
+/* change. A REXX syntax error or HALT is trapped so the table      */
+/* is saved, closed and the LIBDEF released before exiting.         */
+/*                                                                  */
+/* Change log:                                                      */
+/*   (undated) Initial version: B/V/E/SF/D/M/A/AF/BF, ISPTABL       */
+/*             persistence, duplicate and not-cataloged checks.     */
+/*   2026-11-24 SF no longer leaves SRCHFOR in Command ===>.        */
+/*   2026-11-24 Invalid DSN on the blank row keeps a blank row.     */
+/*   2026-11-24 B/V/E/SF on the blank row gives DSLF023, no flag.   */
+/*   2026-11-24 Table saved after each change; failure is DSLF024.  */
+/*   2026-11-24 SYNTAX/HALT trapped: save, close, free LIBDEF.      */
+/*   2026-11-24 TBOPEN/TBCREATE messages show rc; V documented.     */
+/*   2026-11-24 SF rewritten to run SuperC (ISRSUPC) search-for     */
+/*              for OS/390 2.7; new panel DSLFPS; no member list.   */
+/*------------------------------------------------------------------*/
+
+trace off
+address ispexec
+signal on syntax name rexx_err
+signal on halt   name rexx_err
+
+tbname   = "DSLFTBL"
+plibdsn  = "DAVE.DSLF.PANELS"
+libdefon = 0                  /* ISPPLIB LIBDEF is in effect        */
+tbopen   = 0                  /* DSLFTBL is open in storage         */
+dirty    = 0                  /* table changed since last TBSAVE    */
+savewarn = 0                  /* save-failed message already shown  */
+
+/*------------------------------------------------------------------*/
+/* ISRZ002's .ALARM/.HELP control variables read &ZERRALRM/&ZERRHM; */
+/* set once here so every SETMSG MSG(ISRZ002) below has valid       */
+/* values instead of an unresolved variable name.                   */
+/*------------------------------------------------------------------*/
+zerralrm = "NO"
+zerrhm   = ""
+
+/*------------------------------------------------------------------*/
+/* Make the panel/help library available on ISPPLIB for the         */
+/* duration of this exec, stacked on top of whatever is already     */
+/* allocated so nothing else on ISPPLIB is disturbed.               */
+/*------------------------------------------------------------------*/
+"LIBDEF ISPPLIB DATASET ID('"plibdsn"') STACK"
+if rc > 4 then do
+  zerrsm = "DSLF009"
+  zerrlm = "LIBDEF failed for" plibdsn "- rc="rc
+  "SETMSG MSG(ISRZ002)"
+  exit 8
+end
+libdefon = 1
+
+/*------------------------------------------------------------------*/
+/* Open the persistent table if it exists, otherwise create it.     */
+/* SHARE lets the same table stay open, in the same virtual-        */
+/* storage copy, across multiple logical (split) screens at once    */
+/* instead of failing the second screen's TBOPEN with an enqueue    */
+/* conflict.                                                        */
+/*------------------------------------------------------------------*/
+"TBOPEN" tbname "LIBRARY(ISPTABL) WRITE SHARE"
+if rc = 0 then
+  tbopen = 1
+else if rc = 8 then do
+  "TBCREATE" tbname "NAMES(ZDSN,ZDI) WRITE SHARE"
+  if rc > 0 then do
+    zerrsm = "DSLF001"
+    zerrlm = "Unable to create data set list table" tbname "- rc="rc
+    "SETMSG MSG(ISRZ002)"
+    call release_plib
+    exit 8
+  end
+  tbopen = 1
+end
+else do
+  zerrsm = "DSLF002"
+  zerrlm = "Unable to open data set list table" tbname "- rc="rc
+  "SETMSG MSG(ISRZ002)"
+  call release_plib
+  exit 8
+end
+
+call ensure_blank_row
+
+/*------------------------------------------------------------------*/
+/* Main display loop                                                */
+/*------------------------------------------------------------------*/
+zlcmd   = ""
+zcmd    = ""
+zdsn    = ""
+zsrcdsn = ""
+first   = 1
+
+do forever
+  if first then do
+    "TBTOP" tbname
+    "TBDISPL" tbname "PANEL(DSLFP0)"
+    first = 0
+  end
+  else
+    "TBDISPL" tbname          /* drain any pending selected rows    */
+  dispcc = rc
+
+  if dispcc = 8 then leave    /* END / no rows, PF3                 */
+
+  if dispcc > 8 then do
+    zerrsm = "DSLF003"
+    zerrlm = "Unexpected TBDISPL return code" dispcc
+    "SETMSG MSG(ISRZ002)"
+    leave
+  end
+
+  /* Process the row the cursor was on / that was line-cmd'd        */
+  select
+    when zlcmd = "" & zdsn = "" then nop        /* blank, untouched */
+
+    when zlcmd = "" & zdsn <> "" then do
+      /*------------------------------------------------------------*/
+      /* A data set name was typed on the trailing blank row --     */
+      /* force it to upper case, then commit it to the table,       */
+      /* then make sure a fresh blank row follows it.               */
+      /*------------------------------------------------------------*/
+      zdsn = translate(zdsn)
+      if \valid_dsn(zdsn) then do
+        zerrsm = "Invalid DSN"
+        zerrlm = "DSLF004 Invalid data set name:" zdsn
+        "SETMSG MSG(ISRZ002)"
+        "TBDELETE" tbname
+        call ensure_blank_row /* keep an entry row available        */
+        dirty = 1
+      end
+      else do
+        call dsn_exists
+        if result then do
+          /*--------------------------------------------------------*/
+          /* Leave the rejected name in place, marked red, instead  */
+          /* of deleting it -- the user must change or clear it     */
+          /* before a fresh blank row is offered underneath it.     */
+          /*--------------------------------------------------------*/
+          zerrsm  = "Duplicate DSN"
+          zerrlm  = "DSLF010 Data set already in list:" zdsn
+          zdi = "*"
+          "SETMSG MSG(ISRZ002)"
+          "TBPUT" tbname
+        end
+        else do
+          zdi = ""
+          "TBPUT" tbname
+          call ensure_blank_row
+          dirty = 1
+        end
+      end
+    end
+
+    /*--------------------------------------------------------------*/
+    /* B/V/E/SF need a data set name; on the blank entry row there  */
+    /* is nothing to act on, and flagging the entry row as an       */
+    /* error would leave a red blank row behind.                    */
+    /*--------------------------------------------------------------*/
+    when zdsn = "" & wordpos(translate(zlcmd), "B V E SF") > 0 then do
+      zerrsm = "No data set on row"
+      zerrlm = "DSLF023 Enter a data set name on this row first"
+      "SETMSG MSG(ISRZ002)"
+    end
+
+    when translate(zlcmd) = "B" then do
+      if \dsn_cataloged(zdsn) then do
+        zerrsm  = "DSN not found"
+        zerrlm  = "DSLF011 Data set not cataloged:" zdsn
+        zdi = "*"
+        "SETMSG MSG(ISRZ002)"
+        "TBPUT" tbname
+      end
+      else do
+        zdi = ""
+        "TBPUT" tbname
+        "CONTROL DISPLAY SAVE"
+        "BROWSE DATASET('"zdsn"')"
+        "CONTROL DISPLAY RESTORE"
+      end
+    end
+
+    when translate(zlcmd) = "V" then do
+      if \dsn_cataloged(zdsn) then do
+        zerrsm  = "DSN not found"
+        zerrlm  = "DSLF011 Data set not cataloged:" zdsn
+        zdi = "*"
+        "SETMSG MSG(ISRZ002)"
+        "TBPUT" tbname
+      end
+      else do
+        zdi = ""
+        "TBPUT" tbname
+        "CONTROL DISPLAY SAVE"
+        "VIEW DATASET('"zdsn"')"
+        "CONTROL DISPLAY RESTORE"
+      end
+    end
+
+    when translate(zlcmd) = "E" then do
+      if \dsn_cataloged(zdsn) then do
+        zerrsm  = "DSN not found"
+        zerrlm  = "DSLF011 Data set not cataloged:" zdsn
+        zdi = "*"
+        "SETMSG MSG(ISRZ002)"
+        "TBPUT" tbname
+      end
+      else do
+        zdi = ""
+        "TBPUT" tbname
+        "CONTROL DISPLAY SAVE"
+        "EDIT DATASET('"zdsn"')"
+        "CONTROL DISPLAY RESTORE"
+      end
+    end
+
+    when translate(zlcmd) = "SF" then do
+      if \dsn_cataloged(zdsn) then do
+        zerrsm  = "DSN not found"
+        zerrlm  = "DSLF011 Data set not cataloged:" zdsn
+        zdi = "*"
+        "SETMSG MSG(ISRZ002)"
+        "TBPUT" tbname
+      end
+      else do
+        zdi = ""
+        "TBPUT" tbname
+        "CONTROL DISPLAY SAVE"
+        call do_srchfor zdsn
+        "CONTROL DISPLAY RESTORE"
+      end
+    end
+
+    when translate(zlcmd) = "M" then do
+      if zdsn = "" then do
+        zerrsm = "Can't move blank"
+        zerrlm = "DSLF012 The blank entry row cannot be moved"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else if zdi = "*" then do
+        /*----------------------------------------------------------*/
+        /* A rejected duplicate sitting in the entry row, or a row  */
+        /* with an outstanding B/E/SF error, is not a stable list   */
+        /* entry to key a move off of.                              */
+        /*----------------------------------------------------------*/
+        zerrsm = "Can't move that"
+        zerrlm = "DSLF017 Cannot move a row flagged with an error"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else do
+        zsrcdsn = zdsn
+        zerrsm  = "Marked to move"
+        zerrlm  = "DSLF013 Marked:" zdsn ,
+                  "-- on next screen enter A, AF, or BF on target"
+        "SETMSG MSG(ISRZ002)"
+      end
+    end
+
+    when translate(zlcmd) = "A" | translate(zlcmd) = "AF" | ,
+         translate(zlcmd) = "BF" then do
+      zisafter = (translate(zlcmd) = "A" | translate(zlcmd) = "AF")
+      if zsrcdsn = "" then do
+        zerrsm = "No row marked"
+        zerrlm = "DSLF014 Enter M on a row first to mark it for moving"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else if zdsn = zsrcdsn then do
+        zerrsm = "Same row"
+        zerrlm = "DSLF015 Cannot move a row relative to itself"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else if zdsn = "" & zisafter then do
+        zerrsm = "Invalid target"
+        zerrlm = "DSLF016 Cannot move a row after the blank entry row"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else if zdsn <> "" & zdi = "*" then do
+        zerrsm = "Bad target"
+        zerrlm = "DSLF018 Cannot move relative to a row" ,
+                 "flagged with an error"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else do
+        movedsn = zsrcdsn
+        call move_row translate(zlcmd), zsrcdsn, zdsn
+        moveok  = result
+        zsrcdsn = ""
+
+        /*----------------------------------------------------------*/
+        /* Replace any pending message left over from the earlier   */
+        /* M step (e.g. "Marked to move") so the confirmation shown */
+        /* on the next redisplay reflects the move that actually    */
+        /* just happened, not a stale message from marking the      */
+        /* source. If move_row already set its own failure message, */
+        /* leave it alone instead of overwriting it with a false    */
+        /* success.                                                 */
+        /*----------------------------------------------------------*/
+        if moveok then do
+          zerrsm = "Row moved"
+          zerrlm = "DSLF019 Moved:" movedsn
+          "SETMSG MSG(ISRZ002)"
+          dirty = 1
+        end
+      end
+    end
+
+    when translate(zlcmd) = "D" then do
+      "TBDELETE" tbname
+      call ensure_blank_row
+      dirty = 1
+    end
+
+    otherwise do
+      zerrsm = "DSLF005"
+      zerrlm = "Invalid line command:" zlcmd
+      "SETMSG MSG(ISRZ002)"
+    end
+  end
+
+  if dirty then do
+    call save_table
+    dirty = 0
+  end
+
+  zlcmd = ""
+  zcmd  = ""                  /* never leave a stale Command ===>   */
+end
+
+/*------------------------------------------------------------------*/
+/* Drop the unused trailing blank row, save, and close the table    */
+/*------------------------------------------------------------------*/
+call remove_trailing_blank_rows
+call save_table
+saverc = result
+"TBEND" tbname
+tbopen = 0
+
+call release_plib
+
+if saverc > 0 then exit 8
+exit 0
+
+/*------------------------------------------------------------------*/
+/* rexx_err - SIGNAL target for SYNTAX and HALT. Reports what went  */
+/* wrong, then does the same cleanup as a normal exit (drop the     */
+/* blank row, save and close the table, release the LIBDEF) so an   */
+/* error does not leave DSLFTBL open and unsaved. The trap is       */
+/* turned off first so a failure in here cannot loop.               */
+/*------------------------------------------------------------------*/
+rexx_err:
+  errcond = condition('C')
+  errrc   = rc
+  errln   = sigl
+  signal off syntax
+  signal off halt
+  address ispexec
+  if errcond = "HALT" then
+    zerrlm = "DSLF026 DSLF halted at line" errln
+  else
+    zerrlm = "DSLF025 REXX error" errrc "at line" errln":" ,
+             errortext(errrc)
+  zerrsm = "DSLF error"
+  if tbopen then do
+    call remove_trailing_blank_rows
+    call save_table
+    "TBEND" tbname
+  end
+  "SETMSG MSG(ISRZ002)"
+  call release_plib
+  exit 12
+
+/*------------------------------------------------------------------*/
+/* save_table - write DSLFTBL to the ISPTABL library. A failure     */
+/* is reported once per run (not on every change) since the list    */
+/* in storage is still intact and the next save may succeed.        */
+/* Returns the TBSAVE return code.                                  */
+/*------------------------------------------------------------------*/
+save_table:
+  address ispexec
+  "TBSAVE" tbname "LIBRARY(ISPTABL)"
+  savrc = rc
+  if savrc > 0 & \savewarn then do
+    savewarn = 1
+    zerrsm = "Save failed"
+    zerrlm = "DSLF024 Unable to save" tbname "to ISPTABL - rc="savrc
+    "SETMSG MSG(ISRZ002)"
+  end
+  return savrc
+
+/*------------------------------------------------------------------*/
+/* release_plib - remove the ISPPLIB LIBDEF set up at entry, if     */
+/* it was successfully established                                  */
+/*------------------------------------------------------------------*/
+release_plib:
+  address ispexec
+  if libdefon then
+    "LIBDEF ISPPLIB"
+  return
+
+/*------------------------------------------------------------------*/
+/* ensure_blank_row - make sure the table's last row is a blank     */
+/* entry ready to receive a newly typed data set name               */
+/*------------------------------------------------------------------*/
+ensure_blank_row:
+  address ispexec
+  "TBBOTTOM" tbname
+  if rc = 0 & zdsn = "" then
+    return                    /* last row is already blank          */
+  zdsn    = ""
+  zdi = ""
+  "TBADD" tbname "ORDER"
+  return
+
+/*------------------------------------------------------------------*/
+/* remove_trailing_blank_rows - drop any unused blank rows before   */
+/* saving the table so they do not accumulate across invocations    */
+/*------------------------------------------------------------------*/
+remove_trailing_blank_rows:
+  address ispexec
+  do forever
+    "TBBOTTOM" tbname
+    if rc <> 0 then leave
+    if zdsn = "" then
+      "TBDELETE" tbname
+    else
+      leave
+  end
+  return
+
+/*------------------------------------------------------------------*/
+/* do_srchfor - search a data set for a string with SuperC, since   */
+/* this ISPF level has no SRCHFOR command and no SF on option 3.4.  */
+/* A popup (panel DSLFPS) asks for the string, ignore-case and      */
+/* whole-word options; the last answers are kept in the ISPF        */
+/* profile. ISRSUPC is run in search-for mode (PARM SRCHCMP) with   */
+/* NEWDD = the data set, OUTDD = a temporary listing and SYSIN = a  */
+/* one-line SRCHFOR control statement. If SuperC finds anything,    */
+/* the listing is browsed. SuperC searches every member of a PDS.   */
+/*------------------------------------------------------------------*/
+do_srchfor:
+  procedure expose zerrsm zerrlm zerralrm zerrhm
+  dsn = strip(arg(1))
+
+  if dsn = "" then do
+    zerrsm = "DSLF006"
+    zerrlm = "No data set specified for SF"
+    address ispexec "SETMSG MSG(ISRZ002)"
+    return
+  end
+
+  /* SuperC searches the whole data set -- drop any (member) part   */
+  call base_dsn dsn
+  dsn = result
+
+  /* Ask what to search for, offering the previous answers          */
+  sfstr  = ""
+  sfcase = "Y"
+  sfword = "N"
+  sfdsn  = dsn
+  address ispexec
+  "VGET (SFSTR SFCASE SFWORD) PROFILE"
+  "ADDPOP ROW(4) COLUMN(4)"
+  "DISPLAY PANEL(DSLFPS)"
+  dsprc = rc
+  "REMPOP"
+  if dsprc = 8 then return            /* END - search cancelled     */
+  if dsprc > 8 then do
+    zerrsm = "DSLF029"
+    zerrlm = "Search panel DSLFPS failed - rc="dsprc
+    "SETMSG MSG(ISRZ002)"
+    return
+  end
+  "VPUT (SFSTR SFCASE SFWORD) PROFILE"
+
+  /* Build the SRCHFOR statement, doubling any quote in the string  */
+  qs  = ""
+  str = strip(sfstr)
+  do i = 1 to length(str)
+    ch = substr(str, i, 1)
+    if ch = "'" then
+      qs = qs || "''"
+    else
+      qs = qs || ch
+  end
+  sin.1 = " SRCHFOR '"qs"'"
+  if sfword = "Y" then
+    sin.1 = sin.1",WORD"
+  supcparm = "SRCHCMP"
+  if sfcase = "Y" then
+    supcparm = supcparm",ANYC"
+
+  failed = 0
+  supcrc = 0
+  do once = 1 to 1
+    address tso
+    "ALLOC F(NEWDD) DA('"dsn"') SHR REUSE"
+    if rc <> 0 then do
+      failed = 1
+      zerrsm = "DSLF030"
+      zerrlm = "Unable to allocate" dsn "- rc="rc
+      leave
+    end
+    "ALLOC F(OUTDD) NEW DELETE REUSE UNIT(SYSDA) SPACE(30 30) TRACKS" ,
+      "RECFM(F B A) LRECL(133) BLKSIZE(13300)"
+    if rc <> 0 then do
+      failed = 1
+      zerrsm = "DSLF031"
+      zerrlm = "Unable to allocate SuperC listing - rc="rc
+      leave
+    end
+    "ALLOC F(SYSIN) NEW DELETE REUSE UNIT(SYSDA) SPACE(1 1) TRACKS" ,
+      "RECFM(F B) LRECL(80) BLKSIZE(80)"
+    if rc <> 0 then do
+      failed = 1
+      zerrsm = "DSLF032"
+      zerrlm = "Unable to allocate SuperC SYSIN - rc="rc
+      leave
+    end
+    "EXECIO 1 DISKW SYSIN (STEM sin. FINIS"
+    if rc <> 0 then do
+      failed = 1
+      zerrsm = "DSLF033"
+      zerrlm = "Unable to write SuperC SYSIN - rc="rc
+      leave
+    end
+
+    address ispexec
+    "SELECT PGM(ISRSUPC) PARM(&SUPCPARM)"
+    supcrc = rc
+
+    /*--------------------------------------------------------------*/
+    /* SuperC return codes: 0 = string not found, 1 = found, 8 or   */
+    /* more = error. Browse the listing for anything but 0, since   */
+    /* on an error it holds SuperC's own diagnostics.               */
+    /*--------------------------------------------------------------*/
+    if supcrc = 0 then do
+      zerrsm = "String not found"
+      zerrlm = "DSLF027 No match for '"strip(sfstr)"' in" dsn
+    end
+    else do
+      if supcrc >= 8 then do
+        zerrsm = "SuperC error"
+        zerrlm = "DSLF028 SuperC ended with rc="supcrc "for" dsn
+      end
+      "CONTROL DISPLAY SAVE"
+      "BROWSE FILE(OUTDD)"
+      "CONTROL DISPLAY RESTORE"
+    end
+  end
+
+  /* Release everything; FREE complains about any DD not allocated  */
+  address tso
+  junk = outtrap("freemsg.")
+  "FREE F(NEWDD)"
+  "FREE F(OUTDD)"
+  "FREE F(SYSIN)"
+  junk = outtrap("OFF")
+
+  address ispexec
+  if failed | supcrc = 0 | supcrc >= 8 then
+    "SETMSG MSG(ISRZ002)"
+  return
+
+/*------------------------------------------------------------------*/
+/* valid_dsn - light-weight sanity check on an entered data set     */
+/* name before it is added to the list. A trailing member name or   */
+/* pattern in parentheses, e.g. DSN(*XX*), is allowed; only the     */
+/* data set name portion is length-checked against the 44-char      */
+/* DSN limit.                                                       */
+/*------------------------------------------------------------------*/
+valid_dsn:
+  procedure
+  dsn = strip(arg(1))
+  if dsn = "" then return 0
+  if pos("''", dsn) > 0 then return 0
+  call base_dsn dsn
+  if length(result) = 0 then return 0
+  if length(result) > 44 then return 0
+  return 1
+
+/*------------------------------------------------------------------*/
+/* base_dsn - strip a trailing (member) or (pattern) qualifier      */
+/* from a data set name, returning just the data set name part.     */
+/*------------------------------------------------------------------*/
+base_dsn:
+  procedure
+  dsn = strip(arg(1))
+  p = pos("(", dsn)
+  if p = 0 then return dsn
+  return strip(substr(dsn, 1, p - 1))
+
+/*------------------------------------------------------------------*/
+/* dsn_cataloged - true if the data set is found in the catalog.    */
+/* Checked before BROWSE/EDIT/SF so a stale entry (data set         */
+/* deleted or uncataloged after being added to the list) is         */
+/* reported with a normal SETMSG instead of letting BROWSE/EDIT     */
+/* raise their own ISRD028 popup, which can leave the TBDISPL       */
+/* display nesting in a state that abends on the next screen.       */
+/*------------------------------------------------------------------*/
+dsn_cataloged:
+  procedure
+  dsn = strip(arg(1))
+  call base_dsn dsn
+  dsn = result
+  x = listdsi("'"dsn"' NORECALL")
+  return (x = 0)
+
+/*------------------------------------------------------------------*/
+/* dsn_exists - true if a row for this data set name already        */
+/* exists elsewhere in the table. Leaves the current row pointer    */
+/* on the trailing blank row (bottom) regardless of outcome, so     */
+/* the caller can safely TBPUT/TBDELETE that row next.              */
+/*------------------------------------------------------------------*/
+dsn_exists:
+  address ispexec
+  dsn = zdsn
+  ind = zdi
+  "TBTOP" tbname
+  zdsn = dsn
+  "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
+  "TBSCAN" tbname "NEXT NOREAD"
+  found = (rc = 0)
+
+  "TBBOTTOM" tbname
+  zdsn    = dsn
+  zdi = ind
+  return found
+
+/*------------------------------------------------------------------*/
+/* move_row - move the row named srcdsn to just before/after the    */
+/* row named tgtdsn. arg(1) is A, AF (after) or BF (before).        */
+/* Deletes the source row, locates the target row (unaffected by    */
+/* the delete since source and target are always different rows),   */
+/* and re-adds the source row's data at the requested position.     */
+/* Leaves zdsn/zdi holding the moved row's data and the current     */
+/* row pointer on that row when done.                               */
+/*------------------------------------------------------------------*/
+move_row:
+  address ispexec
+  dir    = arg(1)
+  srcdsn = arg(2)
+  tgtdsn = arg(3)
+
+  /* Locate and remove the source row, keeping its data             */
+  zdsn = srcdsn
+  "TBTOP" tbname
+  "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
+  "TBSCAN" tbname "NEXT"
+  if rc <> 0 then do
+    zerrsm = "Move failed"
+    zerrlm = "DSLF020 Source row not found for move:" srcdsn "rc="rc
+    "SETMSG MSG(ISRZ002)"
+    return 0
+  end
+  srczdi = zdi
+  "TBDELETE" tbname
+
+  /*----------------------------------------------------------------*/
+  /* Locate the target row (source is already gone, so this scan    */
+  /* cannot land back on the row just deleted)                      */
+  /*----------------------------------------------------------------*/
+  zdsn = tgtdsn
+  "TBTOP" tbname
+  "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
+  "TBSCAN" tbname "NEXT NOREAD"
+  if rc <> 0 then do
+    /* Put the source row back at the top rather than lose it       */
+    zdsn = srcdsn
+    zdi  = srczdi
+    "TBTOP" tbname
+    "TBADD" tbname
+    zerrsm = "Move failed"
+    zerrlm = "DSLF021 Target row not found for move:" tgtdsn "rc="rc
+    "SETMSG MSG(ISRZ002)"
+    return 0
+  end
+
+  if dir = "BF" then do
+    "TBSKIP" tbname "NUMBER(-1)"            /* back one row, or TOP */
+    tbskrc = rc                          /* if target was first row */
+  end
+
+  zdsn = srcdsn
+  zdi  = srczdi
+  "TBADD" tbname
+  if rc <> 0 then do
+    zerrsm = "Move failed"
+    zerrlm = "DSLF022 TBADD failed for move, rc="rc
+    "SETMSG MSG(ISRZ002)"
+    return 0
+  end
+  return 1

@@ -1,0 +1,18 @@
+)ATTR
+  @ TYPE(TEXT)   INTENS(HIGH) COLOR(YELLOW)
+  ) TYPE(INPUT)  INTENS(HIGH) COLOR(GREEN)
+  ! TYPE(OUTPUT) INTENS(HIGH) COLOR(RED)
+)BODY EXPAND(||)
+%|-| @Data Set List Facility@ |-|
+%Command ===>_ZCMD
+%
+%Cmd    Err  Data Set Name
+)MODEL
+_ZLCMD !ZDI )ZDSN
+)INIT
+  .HELP = DSLFH0
+)REINIT
+  .CURSOR = ZLCMD
+)PROC
+  &ZLCMD = TRUNC(&ZLCMD,'.')
+)END

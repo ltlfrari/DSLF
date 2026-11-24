@@ -1,0 +1,27 @@
+)ATTR
+  @ TYPE(TEXT)   INTENS(HIGH) COLOR(YELLOW)
+  ! TYPE(OUTPUT) INTENS(HIGH) COLOR(TURQ)
+  # TYPE(INPUT)  INTENS(HIGH) COLOR(GREEN) CAPS(OFF)
+  _ TYPE(INPUT)  INTENS(HIGH) COLOR(GREEN) CAPS(ON)
+  % TYPE(TEXT)   INTENS(HIGH)
+  + TYPE(TEXT)   INTENS(LOW)
+)BODY
+@               Data Set List - Search For String               +
+%Command ===>_ZCMD                                          +
++
++Data set . . . : !SFDSN                                         +
++
++String . . . . : #SFSTR                                         +
++                  (case as typed; up to 46 characters)
++
++Ignore case  . : _SFCASE+ (Y/N)
++Whole word . . : _SFWORD+ (Y/N)
++
++ Press%Enter+to search, or%END+to cancel.
+)INIT
+  .CURSOR = SFSTR
+)PROC
+  VER (&SFSTR,NB)
+  VER (&SFCASE,LIST,Y,N)
+  VER (&SFWORD,LIST,Y,N)
+)END
