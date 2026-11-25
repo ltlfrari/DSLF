@@ -22,8 +22,9 @@
 /*   BF   - Move the marked (M) row to just before this row         */
 /*   -    - Insert a separator line (a row of dashes) after this    */
 /*          row, which may be a data set or another separator.      */
-/*          D deletes a separator; D and - are the only commands    */
-/*          a separator accepts, and its dashes cannot be typed     */
+/*          A separator accepts D, -, M, A, AF and BF, so it can    */
+/*          be deleted, marked and moved, or be a move target; it   */
+/*          refuses B, V, E and SF, and its dashes cannot be typed  */
 /*          over (anything typed there is discarded).               */
 /*                                                                  */
 /* To move an entry: first enter M next to it and press Enter       */
@@ -76,6 +77,8 @@
 /*   2026-11-24 Separator lines: - line command inserts one;        */
 /*              new ZDSND display column; separators accept only    */
 /*              D; old two-column DSLFTBL converted to DSLFTB2.     */
+/*   2026-11-24 Separators can be marked (M) and moved, and used as */
+/*              A/AF/BF move targets; B/V/E/SF still refused.       */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -305,10 +308,10 @@ do forever
       end
     end
 
-    when issep & lc <> "D" then do
+    when issep & wordpos(lc, "D M A AF BF") = 0 then do
       zerrsm = "Separator line"
-      zerrlm = "DSLF037 Only D (delete) or - (add separator) is valid" ,
-               "on a separator line"
+      zerrlm = "DSLF037 Only D, M, A, AF, BF or - is valid on a" ,
+               "separator line"
       "SETMSG MSG(ISRZ002)"
     end
 
@@ -410,7 +413,9 @@ do forever
       else do
         zsrcdsn = zdsn
         zerrsm  = "Marked to move"
-        zerrlm  = "DSLF013 Marked:" zdsn ,
+        mname   = zdsn
+        if issep then mname = "separator line"
+        zerrlm  = "DSLF013 Marked:" mname ,
                   "-- on next screen enter A, AF, or BF on target"
         "SETMSG MSG(ISRZ002)"
       end
@@ -442,6 +447,7 @@ do forever
       end
       else do
         movedsn = zsrcdsn
+        if left(movedsn, 5) = "-SEP-" then movedsn = "separator line"
         call move_row translate(zlcmd), zsrcdsn, zdsn
         moveok  = result
         redisp  = 1               /* table changed -- restart display   */

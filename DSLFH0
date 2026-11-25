@@ -19,7 +19,8 @@
 +  BF  Move the marked row before this row (on the blank line it
 +      moves the row to the end of the list)
 +  -   Insert a separator line (dashes) after this row. A separator
-+      accepts only D (delete) and -; it cannot be typed over.
++      can also be D, M, A, AF, BF (moved or a target) but not
++      B, V, E or SF; it cannot be typed over.
 +
 +The list is saved automatically and is shown again next time.
 )PROC
