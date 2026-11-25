@@ -6,7 +6,7 @@
 +Keeps a personal, persistent list of data set names. Type a name
 +on the blank line at the bottom of the list to add it.
 +
-+Line commands (enter in the Cmd column next to a data set):
++Line commands (enter in the Cmd column next to a row):
 +
 +  B   Browse        V   View        E   Edit
 +  SF  Search every member of a PDS for a string using SuperC;
@@ -18,6 +18,8 @@
 +      valid on the blank line)
 +  BF  Move the marked row before this row (on the blank line it
 +      moves the row to the end of the list)
++  -   Insert a separator line (dashes) after this row. A separator
++      accepts only D (delete) and -; it cannot be typed over.
 +
 +The list is saved automatically and is shown again next time.
 )PROC

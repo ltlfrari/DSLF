@@ -20,6 +20,11 @@
 /*   M    - Mark this row to be moved                               */
 /*   A/AF - Move the marked (M) row to just after this row          */
 /*   BF   - Move the marked (M) row to just before this row         */
+/*   -    - Insert a separator line (a row of dashes) after this    */
+/*          row, which may be a data set or another separator.      */
+/*          D deletes a separator; D and - are the only commands    */
+/*          a separator accepts, and its dashes cannot be typed     */
+/*          over (anything typed there is discarded).               */
 /*                                                                  */
 /* To move an entry: first enter M next to it and press Enter       */
 /* (this just marks it -- the list is unchanged). Then, on the      */
@@ -35,13 +40,19 @@
 /* follows the last real entry so there is always somewhere to      */
 /* type a new name.                                                 */
 /*                                                                  */
-/* The list of data sets is kept in ISPF table DSLFTBL, saved to    */
+/* The list of data sets is kept in ISPF table DSLFTB2, saved to    */
 /* the table library allocated to ddname ISPTABL, so it persists    */
 /* across DSLF invocations and across ISPF sessions. The table      */
 /* is re-saved after every add, delete or move, and again on        */
 /* exit, so an abend or a lost session costs at most the last       */
 /* change. A REXX syntax error or HALT is trapped so the table      */
 /* is saved, closed and the LIBDEF released before exiting.         */
+/*                                                                  */
+/* The table has three columns: ZDSN (the key: the data set         */
+/* name, or a unique -SEP-nnnnnn id for a separator), ZDI (the      */
+/* error flag) and ZDSND (the text shown on the panel: the          */
+/* name, or a line of dashes). An old two-column table              */
+/* DSLFTBL is converted on first use and then deleted.              */
 /*                                                                  */
 /* Change log:                                                      */
 /*   (undated) Initial version: B/V/E/SF/D/M/A/AF/BF, ISPTABL       */
@@ -62,6 +73,9 @@
 /*   2026-11-24 SF browses the listing via LMINIT/BROWSE DATAID.    */
 /*   2026-11-24 Second PF1 on a message gave a NOKANA panel         */
 /*              error; ZERRHM is now * (this panel's help).         */
+/*   2026-11-24 Separator lines: - line command inserts one;        */
+/*              new ZDSND display column; separators accept only    */
+/*              D; old two-column DSLFTBL converted to DSLFTB2.     */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -69,10 +83,13 @@ address ispexec
 signal on syntax name rexx_err
 signal on halt   name rexx_err
 
-tbname   = "DSLFTBL"
+tbname   = "DSLFTB2"           /* three columns: ZDSN ZDI ZDSND      */
+oldtb    = "DSLFTBL"           /* old two-column table (ZDSN ZDI)    */
+sepline  = copies("-", 60)     /* what a separator row displays      */
+oldopen  = 0                  /* old table is open (conversion)     */
 plibdsn  = "DAVE.DSLF.PANELS"
 libdefon = 0                  /* ISPPLIB LIBDEF is in effect        */
-tbopen   = 0                  /* DSLFTBL is open in storage         */
+tbopen   = 0                  /* DSLFTB2 is open in storage         */
 dirty    = 0                  /* table changed since last TBSAVE    */
 savewarn = 0                  /* save-failed message already shown  */
 
@@ -109,7 +126,7 @@ libdefon = 1
 if rc = 0 then
   tbopen = 1
 else if rc = 8 then do
-  "TBCREATE" tbname "NAMES(ZDSN,ZDI) WRITE SHARE"
+  "TBCREATE" tbname "NAMES(ZDSN,ZDI,ZDSND) WRITE SHARE"
   if rc > 0 then do
     zerrsm = "DSLF001"
     zerrlm = "Unable to create data set list table" tbname "- rc="rc
@@ -118,6 +135,7 @@ else if rc = 8 then do
     exit 8
   end
   tbopen = 1
+  call convert_old_table      /* bring in an old-format table, if any */
 end
 else do
   zerrsm = "DSLF002"
@@ -167,47 +185,131 @@ do forever
     leave
   end
 
+  /*----------------------------------------------------------------*/
+  /* Keep what the screen returned in ZDSND (typed text), then       */
+  /* reload the row's own columns so ZDSN (the key, which is not on  */
+  /* the panel), ZDI and ZDSND hold the table's values.              */
+  /*----------------------------------------------------------------*/
+  typed = zdsnd
+  "TBGET" tbname
+  issep = (left(zdsn, 5) = "-SEP-")
+  lc    = translate(zlcmd)
+
   /* Process the row the cursor was on / that was line-cmd'd        */
   select
-    when zlcmd = "" & zdsn = "" then nop        /* blank, untouched */
-
-    when zlcmd = "" & zdsn <> "" then do
+    when zlcmd = "" & issep then do
       /*------------------------------------------------------------*/
-      /* A data set name was typed on the trailing blank row --     */
-      /* force it to upper case, then commit it to the table,       */
+      /* A separator was overtyped. ISPF 4.5 cannot protect single  */
+      /* model rows, so the typed text is discarded here and the    */
+      /* dashes are put back.                                       */
+      /*------------------------------------------------------------*/
+      if strip(typed) <> sepline then do
+        zdsnd = sepline
+        "TBPUT" tbname
+        zerrsm = "Separator locked"
+        zerrlm = "DSLF036 A separator cannot be changed; D deletes it"
+        "SETMSG MSG(ISRZ002)"
+      end
+    end
+
+    when zlcmd = "" then do
+      /*------------------------------------------------------------*/
+      /* Data set row or the blank entry row. If a name was typed   */
+      /* (anywhere) force it to upper case and add it to the list,  */
       /* then make sure a fresh blank row follows it.               */
       /*------------------------------------------------------------*/
-      zdsn = translate(zdsn)
-      if \valid_dsn(zdsn) then do
-        zerrsm = "Invalid DSN"
-        zerrlm = "DSLF004 Invalid data set name:" zdsn
-        "SETMSG MSG(ISRZ002)"
-        zdsn = ""             /* keep the row as the blank entry    */
-        zdi  = ""             /* row; delete + re-add left it off   */
-        "TBPUT" tbname        /* screen when it was the only row    */
-        dirty = 1
-      end
+      newdsn = translate(strip(typed))
+      oldkey = zdsn
+      if newdsn = "" | newdsn = oldkey then nop
       else do
-        call dsn_exists
-        if result then do
-          /*--------------------------------------------------------*/
-          /* Leave the rejected name in place, marked red, instead  */
-          /* of deleting it -- the user must change or clear it     */
-          /* before a fresh blank row is offered underneath it.     */
-          /*--------------------------------------------------------*/
-          zerrsm  = "Duplicate DSN"
-          zerrlm  = "DSLF010 Data set already in list:" zdsn
-          zdi = "*"
+        zdsn  = newdsn
+        zdsnd = newdsn
+        if \valid_dsn(zdsn) then do
+          zerrsm = "Invalid DSN"
+          zerrlm = "DSLF004 Invalid data set name:" zdsn
           "SETMSG MSG(ISRZ002)"
-          "TBPUT" tbname
-        end
-        else do
-          zdi = ""
-          "TBPUT" tbname
-          call ensure_blank_row
+          if oldkey = "" then do      /* typed on the entry row: blank it */
+            zdsn  = ""
+            zdsnd = ""
+            zdi   = ""
+            "TBPUT" tbname
+          end
+          call ensure_blank_row /* keep an entry row available        */
           dirty = 1
         end
+        else do
+          call dsn_exists
+          if result then do
+            /*------------------------------------------------------*/
+            /* Leave the rejected name in place, marked red, instead */
+            /* of deleting it -- the user must change or clear it    */
+            /* before a fresh blank row is offered underneath it.    */
+            /*------------------------------------------------------*/
+            zerrsm  = "Duplicate DSN"
+            zerrlm  = "DSLF010 Data set already in list:" zdsn
+            zdi = "*"
+            "SETMSG MSG(ISRZ002)"
+            "TBPUT" tbname
+          end
+          else do
+            zdi = ""
+            "TBPUT" tbname
+            call ensure_blank_row
+            dirty = 1
+          end
+        end
       end
+    end
+
+    when lc = "-" then do
+      /*------------------------------------------------------------*/
+      /* Insert a separator after this row (data set or separator). */
+      /*------------------------------------------------------------*/
+      if zdsn = "" then do
+        zerrsm = "Invalid target"
+        zerrlm = "DSLF038 Cannot add a separator after the blank entry row"
+        "SETMSG MSG(ISRZ002)"
+      end
+      else do
+        anchor = zdsn
+        newid  = next_sepid()
+        zdsn   = anchor
+        "TBTOP" tbname
+        zdi = ""                  /* TBSARG uses every non-null variable */
+        zdsnd = ""                /* so only ZDSN may hold a value       */
+        "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
+        "TBSCAN" tbname "NEXT NOREAD"
+        if rc <> 0 then do
+          zerrsm = "Separator failed"
+          zerrlm = "DSLF039 Row not found for separator:" anchor "rc="rc
+          "SETMSG MSG(ISRZ002)"
+        end
+        else do
+          zdsn  = newid
+          zdi   = ""
+          zdsnd = sepline
+          "TBADD" tbname
+          if rc = 0 then do
+            redisp = 1
+            dirty  = 1
+            zerrsm = "Separator added"
+            zerrlm = "DSLF040 Separator added after" anchor
+            "SETMSG MSG(ISRZ002)"
+          end
+          else do
+            zerrsm = "Separator failed"
+            zerrlm = "DSLF041 TBADD failed for separator, rc="rc
+            "SETMSG MSG(ISRZ002)"
+          end
+        end
+      end
+    end
+
+    when issep & lc <> "D" then do
+      zerrsm = "Separator line"
+      zerrlm = "DSLF037 Only D (delete) or - (add separator) is valid" ,
+               "on a separator line"
+      "SETMSG MSG(ISRZ002)"
     end
 
     /*--------------------------------------------------------------*/
@@ -419,6 +521,8 @@ rexx_err:
     zerrlm = "DSLF025 REXX error" errrc "at line" errln":" ,
              errortext(errrc)
   zerrsm = "DSLF error"
+  if oldopen then
+    "TBEND" oldtb
   if tbopen then do
     call remove_trailing_blank_rows
     call save_table
@@ -466,6 +570,7 @@ ensure_blank_row:
   if rc = 0 & zdsn = "" then
     return                    /* last row is already blank          */
   zdsn    = ""
+  zdsnd   = ""
   zdi = ""
   "TBADD" tbname "ORDER"
   return
@@ -643,6 +748,7 @@ valid_dsn:
   dsn = strip(arg(1))
   if dsn = "" then return 0
   if pos("''", dsn) > 0 then return 0
+  if left(dsn, 1) = "-" then return 0       /* -SEP-nnnnnn is reserved */
   call base_dsn dsn
   if length(result) = 0 then return 0
   if length(result) > 44 then return 0
@@ -684,15 +790,19 @@ dsn_cataloged:
 dsn_exists:
   address ispexec
   dsn = zdsn
+  dsd = zdsnd
   ind = zdi
   "TBTOP" tbname
   zdsn = dsn
+  zdi = ""                  /* TBSARG uses every non-null variable */
+  zdsnd = ""                /* so only ZDSN may hold a value       */
   "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
   "TBSCAN" tbname "NEXT NOREAD"
   found = (rc = 0)
 
   "TBBOTTOM" tbname
   zdsn    = dsn
+  zdsnd   = dsd
   zdi = ind
   return found
 
@@ -714,6 +824,8 @@ move_row:
   /* Locate and remove the source row, keeping its data             */
   zdsn = srcdsn
   "TBTOP" tbname
+  zdi = ""                  /* TBSARG uses every non-null variable */
+  zdsnd = ""                /* so only ZDSN may hold a value       */
   "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
   "TBSCAN" tbname "NEXT"
   if rc <> 0 then do
@@ -723,6 +835,7 @@ move_row:
     return 0
   end
   srczdi = zdi
+  srcznd = zdsnd
   "TBDELETE" tbname
 
   /*----------------------------------------------------------------*/
@@ -734,13 +847,16 @@ move_row:
     "TBBOTTOM" tbname         /* blank entry row: a scan cannot match */
   else do                     /* a null ZDSN, so go straight to it    */
     "TBTOP" tbname
+    zdi = ""                  /* TBSARG uses every non-null variable */
+    zdsnd = ""                /* so only ZDSN may hold a value       */
     "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
     "TBSCAN" tbname "NEXT NOREAD"
   end
   if rc <> 0 then do
     /* Put the source row back at the top rather than lose it       */
-    zdsn = srcdsn
-    zdi  = srczdi
+    zdsn  = srcdsn
+    zdi   = srczdi
+    zdsnd = srcznd
     "TBTOP" tbname
     "TBADD" tbname
     zerrsm = "Move failed"
@@ -754,8 +870,9 @@ move_row:
     tbskrc = rc                          /* if target was first row */
   end
 
-  zdsn = srcdsn
-  zdi  = srczdi
+  zdsn  = srcdsn
+  zdi   = srczdi
+  zdsnd = srcznd
   "TBADD" tbname
   if rc <> 0 then do
     zerrsm = "Move failed"
@@ -764,3 +881,81 @@ move_row:
     return 0
   end
   return 1
+
+/*------------------------------------------------------------------*/
+/* next_sepid - return an unused separator key, -SEP-nnnnnn, one    */
+/* higher than the largest one in the table. Leaves the row pointer */
+/* wherever the scan ended, so callers reposition afterwards.       */
+/*------------------------------------------------------------------*/
+next_sepid: procedure expose tbname
+  address ispexec
+  hi = 0
+  "TBTOP" tbname
+  do forever
+    "TBSKIP" tbname
+    if rc <> 0 then leave
+    if left(zdsn, 5) = "-SEP-" then do
+      n = substr(zdsn, 6)
+      if datatype(n, "W") then hi = max(hi, n + 0)
+    end
+  end
+  return "-SEP-"right(hi + 1, 6, "0")
+
+/*------------------------------------------------------------------*/
+/* convert_old_table - if an old two-column table DSLFTBL exists in */
+/* ISPTABL, copy its rows into the new (empty) table, turning rows  */
+/* that are nothing but dashes into proper separator rows, save the */
+/* new table, and only then delete the old one. Nothing is deleted  */
+/* unless the new table was saved successfully.                     */
+/*------------------------------------------------------------------*/
+convert_old_table:
+  address ispexec
+  "TBOPEN" oldtb "LIBRARY(ISPTABL) NOWRITE"
+  if rc = 8 then return              /* no old-format table to convert */
+  if rc > 0 then do
+    zerrsm = "Old table"
+    zerrlm = "DSLF042 Unable to open old table" oldtb "- rc="rc
+    "SETMSG MSG(ISRZ002)"
+    return
+  end
+  oldopen = 1
+  nconv   = 0
+  nsep    = 0
+  "TBTOP" oldtb
+  do forever
+    "TBSKIP" oldtb
+    if rc <> 0 then leave
+    if strip(zdsn) = "" then iterate        /* old blank entry row     */
+    if verify(strip(zdsn), "-") = 0 then do /* a hand-typed dash line  */
+      nsep  = nsep + 1
+      zdsn  = "-SEP-"right(nsep, 6, "0")
+      zdsnd = sepline
+    end
+    else
+      zdsnd = zdsn
+    zdi = ""
+    "TBADD" tbname                          /* appends, keeping order  */
+    nconv = nconv + 1
+  end
+  "TBEND" oldtb
+  oldopen = 0
+  "TBSAVE" tbname "LIBRARY(ISPTABL)"
+  if rc > 0 then do
+    zerrsm = "Convert failed"
+    zerrlm = "DSLF043 New table not saved, old table kept - rc="rc
+    "SETMSG MSG(ISRZ002)"
+    return
+  end
+  "TBERASE" oldtb "LIBRARY(ISPTABL)"
+  if rc = 0 then do
+    zerrsm = "Table converted"
+    zerrlm = "DSLF044 Converted" nconv "entries from old table" oldtb ,
+             "to" tbname"; old table deleted"
+  end
+  else do
+    zerrsm = "Old not deleted"
+    zerrlm = "DSLF045 Converted" nconv "entries but could not delete" ,
+             oldtb "- rc="rc
+  end
+  "SETMSG MSG(ISRZ002)"
+  return

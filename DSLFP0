@@ -8,7 +8,7 @@
 %
 %Cmd    Err  Data Set Name
 )MODEL
-_ZLCMD !ZDI )ZDSN
+_ZLCMD !ZDI )ZDSND
 )INIT
   .HELP = DSLFH0
 )REINIT
