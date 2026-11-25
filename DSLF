@@ -36,6 +36,9 @@
 /* the entry to the end of the list; A/AF on the blank row is       */
 /* invalid, since nothing follows it.                               */
 /*                                                                  */
+/* Typing over a listed name with a different one keeps the         */
+/* original and adds the new name immediately after it.             */
+/*                                                                  */
 /* Entering a data set name on the blank row at the bottom of       */
 /* the list adds it to the list; a fresh blank row always           */
 /* follows the last real entry so there is always somewhere to      */
@@ -79,6 +82,8 @@
 /*              D; old two-column DSLFTBL converted to DSLFTB2.     */
 /*   2026-11-24 Separators can be marked (M) and moved, and used as */
 /*              A/AF/BF move targets; B/V/E/SF still refused.       */
+/*   2026-11-25 Overtyping a listed name adds the new name right    */
+/*              after that row instead of at the end of the list.   */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -242,7 +247,14 @@ do forever
         end
         else do
           call dsn_exists
-          if result then do
+          if result & oldkey <> "" then do
+            /* overtyped a listed name with one already listed: say so */
+            /* and leave the original row alone                        */
+            zerrsm = "Duplicate DSN"
+            zerrlm = "DSLF010 Data set already in list:" zdsn
+            "SETMSG MSG(ISRZ002)"
+          end
+          else if result then do
             /*------------------------------------------------------*/
             /* Leave the rejected name in place, marked red, instead */
             /* of deleting it -- the user must change or clear it    */
@@ -253,6 +265,32 @@ do forever
             zdi = "*"
             "SETMSG MSG(ISRZ002)"
             "TBPUT" tbname
+          end
+          else if oldkey <> "" then do
+            /*------------------------------------------------------*/
+            /* A listed name was overtyped: keep the original row    */
+            /* and add the new name immediately after it.            */
+            /*------------------------------------------------------*/
+            newkey = zdsn
+            zdsn   = oldkey
+            zdi    = ""
+            zdsnd  = ""
+            "TBTOP" tbname
+            "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
+            "TBSCAN" tbname "NEXT NOREAD"
+            if rc = 0 then do
+              zdsn  = newkey
+              zdsnd = newkey
+              zdi   = ""
+              "TBADD" tbname
+            end
+            if rc = 0 then dirty = 1
+            else do
+              zerrsm = "Add failed"
+              zerrlm = "DSLF049 Could not add" newkey "after" oldkey ,
+                       "- rc="rc
+              "SETMSG MSG(ISRZ002)"
+            end
           end
           else do
             zdi = ""
