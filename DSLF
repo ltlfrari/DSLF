@@ -111,8 +111,8 @@ zerrhm   = "*"                /* message help = this panel's help */
 /*------------------------------------------------------------------*/
 "LIBDEF ISPPLIB DATASET ID('"plibdsn"') STACK"
 if rc > 4 then do
-  zerrsm = "DSLF009"
-  zerrlm = "LIBDEF failed for" plibdsn "- rc="rc
+  zerrsm = "LIBDEF failed"
+  zerrlm = "DSLF009 LIBDEF failed for" plibdsn "- rc="rc
   "SETMSG MSG(ISRZ002)"
   exit 8
 end
@@ -131,8 +131,8 @@ if rc = 0 then
 else if rc = 8 then do
   "TBCREATE" tbname "NAMES(ZDSN,ZDI,ZDSND) WRITE SHARE"
   if rc > 0 then do
-    zerrsm = "DSLF001"
-    zerrlm = "Unable to create data set list table" tbname "- rc="rc
+    zerrsm = "Table create failed"
+    zerrlm = "DSLF001 Unable to create data set list table" tbname "- rc="rc
     "SETMSG MSG(ISRZ002)"
     call release_plib
     exit 8
@@ -141,8 +141,8 @@ else if rc = 8 then do
   call convert_old_table      /* bring in an old-format table, if any */
 end
 else do
-  zerrsm = "DSLF002"
-  zerrlm = "Unable to open data set list table" tbname "- rc="rc
+  zerrsm = "Table open failed"
+  zerrlm = "DSLF002 Unable to open data set list table" tbname "- rc="rc
   "SETMSG MSG(ISRZ002)"
   call release_plib
   exit 8
@@ -182,8 +182,8 @@ do forever
   if dispcc = 8 then leave    /* END / no rows, PF3                 */
 
   if dispcc > 8 then do
-    zerrsm = "DSLF003"
-    zerrlm = "Unexpected TBDISPL return code" dispcc
+    zerrsm = "Display error"
+    zerrlm = "DSLF003 Unexpected TBDISPL return code" dispcc
     "SETMSG MSG(ISRZ002)"
     leave
   end
@@ -478,8 +478,8 @@ do forever
     end
 
     otherwise do
-      zerrsm = "DSLF005"
-      zerrlm = "Invalid line command:" zlcmd
+      zerrsm = "Invalid line command"
+      zerrlm = "DSLF005 Invalid line command:" zlcmd
       "SETMSG MSG(ISRZ002)"
     end
   end
@@ -612,8 +612,8 @@ do_srchfor:
   dsn = strip(arg(1))
 
   if dsn = "" then do
-    zerrsm = "DSLF006"
-    zerrlm = "No data set specified for SF"
+    zerrsm = "No data set for SF"
+    zerrlm = "DSLF006 No data set specified for SF"
     address ispexec "SETMSG MSG(ISRZ002)"
     return
   end
@@ -635,8 +635,8 @@ do_srchfor:
   "REMPOP"
   if dsprc = 8 then return            /* END - search cancelled     */
   if dsprc > 8 then do
-    zerrsm = "DSLF029"
-    zerrlm = "Search panel DSLFPS failed - rc="dsprc
+    zerrsm = "Search panel failed"
+    zerrlm = "DSLF029 Search panel DSLFPS failed - rc="dsprc
     "SETMSG MSG(ISRZ002)"
     return
   end
@@ -666,31 +666,31 @@ do_srchfor:
     "ALLOC F(NEWDD) DA('"dsn"') SHR REUSE"
     if rc <> 0 then do
       failed = 1
-      zerrsm = "DSLF030"
-      zerrlm = "Unable to allocate" dsn "- rc="rc
+      zerrsm = "Allocate failed"
+      zerrlm = "DSLF030 Unable to allocate" dsn "- rc="rc
       leave
     end
     "ALLOC F(OUTDD) NEW DELETE REUSE UNIT(SYSDA) SPACE(30 30) TRACKS" ,
       "RECFM(F B A) LRECL(133) BLKSIZE(13300)"
     if rc <> 0 then do
       failed = 1
-      zerrsm = "DSLF031"
-      zerrlm = "Unable to allocate SuperC listing - rc="rc
+      zerrsm = "Listing alloc failed"
+      zerrlm = "DSLF031 Unable to allocate SuperC listing - rc="rc
       leave
     end
     "ALLOC F(SYSIN) NEW DELETE REUSE UNIT(SYSDA) SPACE(1 1) TRACKS" ,
       "RECFM(F B) LRECL(80) BLKSIZE(80)"
     if rc <> 0 then do
       failed = 1
-      zerrsm = "DSLF032"
-      zerrlm = "Unable to allocate SuperC SYSIN - rc="rc
+      zerrsm = "SYSIN alloc failed"
+      zerrlm = "DSLF032 Unable to allocate SuperC SYSIN - rc="rc
       leave
     end
     "EXECIO 1 DISKW SYSIN (STEM sin. FINIS"
     if rc <> 0 then do
       failed = 1
-      zerrsm = "DSLF033"
-      zerrlm = "Unable to write SuperC SYSIN - rc="rc
+      zerrsm = "SYSIN write failed"
+      zerrlm = "DSLF033 Unable to write SuperC SYSIN - rc="rc
       leave
     end
 
@@ -723,8 +723,8 @@ do_srchfor:
       end
       else do
         failed = 1
-        zerrsm = "DSLF034"
-        zerrlm = "Unable to open SuperC listing for browse - rc="rc
+        zerrsm = "Listing browse failed"
+        zerrlm = "DSLF034 Unable to open SuperC listing for browse - rc="rc
       end
     end
   end
