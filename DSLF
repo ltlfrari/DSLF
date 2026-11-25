@@ -84,6 +84,8 @@
 /*              A/AF/BF move targets; B/V/E/SF still refused.       */
 /*   2026-11-25 Overtyping a listed name adds the new name right    */
 /*              after that row instead of at the end of the list.   */
+/*   2026-11-25 B/V/E on DSN(pattern) with no matching member gives */
+/*              DSLF050 instead of the ISRM018 dialog error popup.  */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -372,11 +374,16 @@ do forever
         "SETMSG MSG(ISRZ002)"
         "TBPUT" tbname
       end
+      else if \members_match(zdsn) then do
+        zerrsm = "No matching members"
+        zerrlm = "DSLF050 No members match" nomatch "in" nobase
+        "SETMSG MSG(ISRZ002)"
+      end
       else do
         zdi = ""
         "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
-        "BROWSE DATASET('"zdsn"')"
+        "BROWSE DATASET('"bname"')"
         "CONTROL DISPLAY RESTORE"
       end
     end
@@ -389,11 +396,16 @@ do forever
         "SETMSG MSG(ISRZ002)"
         "TBPUT" tbname
       end
+      else if \members_match(zdsn) then do
+        zerrsm = "No matching members"
+        zerrlm = "DSLF050 No members match" nomatch "in" nobase
+        "SETMSG MSG(ISRZ002)"
+      end
       else do
         zdi = ""
         "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
-        "VIEW DATASET('"zdsn"')"
+        "VIEW DATASET('"bname"')"
         "CONTROL DISPLAY RESTORE"
       end
     end
@@ -406,11 +418,16 @@ do forever
         "SETMSG MSG(ISRZ002)"
         "TBPUT" tbname
       end
+      else if \members_match(zdsn) then do
+        zerrsm = "No matching members"
+        zerrlm = "DSLF050 No members match" nomatch "in" nobase
+        "SETMSG MSG(ISRZ002)"
+      end
       else do
         zdi = ""
         "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
-        "EDIT DATASET('"zdsn"')"
+        "EDIT DATASET('"bname"')"
         "CONTROL DISPLAY RESTORE"
       end
     end
@@ -849,6 +866,43 @@ dsn_exists:
   zdsnd   = dsd
   zdi = ind
   return found
+
+/*------------------------------------------------------------------*/
+/* members_match - for a name like DSN(PATTERN) return 1 if the     */
+/* PDS has at least one member matching PATTERN (which may use * and */
+/* %), 0 if none do. BROWSE/VIEW/EDIT of a pattern with no match   */
+/* otherwise end in the ISPF Dialog Error popup ISRM018. A name     */
+/* without a member, or any LM service failure, returns 1 and is    */
+/* left to the normal processing. Sets nobase/nomatch for DSLF050   */
+/* and bname, the name to use (DSN(*) becomes DSN: ISPF rejects *). */
+/*------------------------------------------------------------------*/
+members_match:
+  address ispexec
+  mdsn  = strip(arg(1))
+  bname = mdsn                  /* name to hand to BROWSE/VIEW/EDIT */
+  mp    = pos("(", mdsn)
+  if mp = 0 then return 1
+  nobase  = strip(substr(mdsn, 1, mp - 1))
+  nomatch = strip(substr(mdsn, mp + 1))
+  if right(nomatch, 1) = ")" then nomatch = left(nomatch, length(nomatch) - 1)
+  if nomatch = "*" then do      /* ISPF rejects a bare * (ISRM053): */
+    bname = nobase              /* the plain PDS gives the full list */
+    return 1
+  end
+  mres = 1
+  "LMINIT DATAID(MDID) DATASET('"nobase"') ENQ(SHR)"
+  if rc = 0 then do
+    "LMOPEN DATAID("mdid") OPTION(INPUT)"
+    if rc = 0 then do
+      mname = ""
+      "LMMLIST DATAID("mdid") OPTION(LIST) MEMBER(MNAME) PATTERN("nomatch")"
+      if rc = 4 | rc = 8 then mres = 0   /* 4 = nothing matches the pattern */
+      "LMMLIST DATAID("mdid") OPTION(FREE)"
+      "LMCLOSE DATAID("mdid")"
+    end
+    "LMFREE DATAID("mdid")"
+  end
+  return mres
 
 /*------------------------------------------------------------------*/
 /* move_row - move the row named srcdsn to just before/after the    */
