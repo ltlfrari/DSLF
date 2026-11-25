@@ -4,15 +4,19 @@
   ! TYPE(OUTPUT) INTENS(HIGH) COLOR(RED)
 )BODY EXPAND(||)
 %|-| @Data Set List Facility@ |-|
-%Command ===>_ZCMD
+%Command ===>_ZCMD                                     %Scroll ===>_ZSCR+
 %
 %Cmd    Err  Data Set Name
 )MODEL
 _ZLCMD !ZDI )ZDSND
 )INIT
   .HELP = DSLFH0
+  VGET (ZSCR) PROFILE
+  IF (&ZSCR = &Z)
+    &ZSCR = CSR
 )REINIT
   .CURSOR = ZLCMD
 )PROC
   &ZLCMD = TRUNC(&ZLCMD,'.')
+  VPUT (ZSCR) PROFILE
 )END
