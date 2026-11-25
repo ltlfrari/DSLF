@@ -3,29 +3,22 @@
 )BODY EXPAND(||)
 %|-| @Data Set List Facility - Help@ |-|
 %
-+Use this panel to keep a personal, persistent list of data set
-+names and act on them without retyping the name each time.
-+
-+Type a data set name on the blank line at the bottom of the
-+list to add it to your list.
++Keeps a personal, persistent list of data set names. Type a name
++on the blank line at the bottom of the list to add it.
 +
 +Line commands (enter in the Cmd column next to a data set):
 +
-+  B    Browse the data set
-+  V    View the data set
-+  E    Edit the data set
-+  SF   Search the data set (all members of a PDS) for a string
-+       using SuperC, then browse the listing. A popup asks for
-+       the string and the ignore-case and whole-word options.
-+  D    Remove the data set from this list (the data set itself
-+       is not changed or deleted)
-+  M    Mark this row to move, then press Enter
-+  A    On a later screen, move the marked row after this row
-+       (AF also works; not valid on the blank line)
-+  BF   On a later screen, move the marked row before this row
-+       (valid on the blank line -- moves it to the list end)
++  B   Browse        V   View        E   Edit
++  SF  Search every member of a PDS for a string using SuperC;
++      a popup asks for the string and the ignore-case and
++      whole-word options, then the listing is browsed
++  D   Remove from this list (the data set itself is not changed)
++  M   Mark the row to move, then press Enter. On a later screen:
++  A   Move the marked row after this row (AF also works; not
++      valid on the blank line)
++  BF  Move the marked row before this row (on the blank line it
++      moves the row to the end of the list)
 +
-+Your list is saved automatically when you leave this panel and
-+is shown again the next time you enter DSLF.
++The list is saved automatically and is shown again next time.
 )PROC
 )END

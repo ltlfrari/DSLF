@@ -54,6 +54,14 @@
 /*   2026-11-24 TBOPEN/TBCREATE messages show rc; V documented.     */
 /*   2026-11-24 SF rewritten to run SuperC (ISRSUPC) search-for     */
 /*              for OS/390 2.7; new panel DSLFPS; no member list.   */
+/*   2026-11-24 Invalid DSN on an empty list left no blank row      */
+/*              visible (ISPF scroll position); row is now kept.    */
+/*   2026-11-24 Move: redisplay restarts at row 1 so the moved      */
+/*              row is not scrolled off; BF on the blank row now    */
+/*              works (a scan cannot match a null ZDSN).            */
+/*   2026-11-24 SF browses the listing via LMINIT/BROWSE DATAID.    */
+/*   2026-11-24 Second PF1 on a message gave a NOKANA panel         */
+/*              error; ZERRHM is now * (this panel's help).         */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -74,7 +82,7 @@ savewarn = 0                  /* save-failed message already shown  */
 /* values instead of an unresolved variable name.                   */
 /*------------------------------------------------------------------*/
 zerralrm = "NO"
-zerrhm   = ""
+zerrhm   = "*"                /* message help = this panel's help */
 
 /*------------------------------------------------------------------*/
 /* Make the panel/help library available on ISPPLIB for the         */
@@ -129,12 +137,22 @@ zcmd    = ""
 zdsn    = ""
 zsrcdsn = ""
 first   = 1
+redisp  = 0                   /* restart display at row 1 next time */
 
 do forever
   if first then do
     "TBTOP" tbname
     "TBDISPL" tbname "PANEL(DSLFP0)"
     first = 0
+  end
+  else if redisp then do
+    /* After a move the row ISPF remembers as the top of the display  */
+    /* is no longer row 1 (the moved row may have been inserted above */
+    /* it and would be scrolled off the top). A fresh TBDISPL with    */
+    /* the panel, after TBTOP, starts the display again at row 1.     */
+    redisp = 0
+    "TBTOP" tbname
+    "TBDISPL" tbname "PANEL(DSLFP0)"
   end
   else
     "TBDISPL" tbname          /* drain any pending selected rows    */
@@ -164,8 +182,9 @@ do forever
         zerrsm = "Invalid DSN"
         zerrlm = "DSLF004 Invalid data set name:" zdsn
         "SETMSG MSG(ISRZ002)"
-        "TBDELETE" tbname
-        call ensure_blank_row /* keep an entry row available        */
+        zdsn = ""             /* keep the row as the blank entry    */
+        zdi  = ""             /* row; delete + re-add left it off   */
+        "TBPUT" tbname        /* screen when it was the only row    */
         dirty = 1
       end
       else do
@@ -323,6 +342,7 @@ do forever
         movedsn = zsrcdsn
         call move_row translate(zlcmd), zsrcdsn, zdsn
         moveok  = result
+        redisp  = 1               /* table changed -- restart display   */
         zsrcdsn = ""
 
         /*----------------------------------------------------------*/
@@ -710,9 +730,13 @@ move_row:
   /* cannot land back on the row just deleted)                      */
   /*----------------------------------------------------------------*/
   zdsn = tgtdsn
-  "TBTOP" tbname
-  "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
-  "TBSCAN" tbname "NEXT NOREAD"
+  if tgtdsn = "" then
+    "TBBOTTOM" tbname         /* blank entry row: a scan cannot match */
+  else do                     /* a null ZDSN, so go straight to it    */
+    "TBTOP" tbname
+    "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
+    "TBSCAN" tbname "NEXT NOREAD"
+  end
   if rc <> 0 then do
     /* Put the source row back at the top rather than lose it       */
     zdsn = srcdsn
