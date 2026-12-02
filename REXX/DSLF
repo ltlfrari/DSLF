@@ -12,9 +12,8 @@
 /*   E    - Edit the data set                                       */
 /*   SF   - Search the data set (every member of a PDS) for a       */
 /*          string using SuperC (ISRSUPC) and browse the listing.   */
-/*          Used because this ISPF level has no SRCHFOR command     */
-/*          or option 3.4 SF. A popup (panel DSLFPS) asks for the   */
-/*          string and the ignore-case and whole-word options.      */
+/*          A popup (panel DSLFPS) asks for the string and the      */
+/*          ignore-case and whole-word options.                     */
 /*   L    - Show the ISPF 3.4 data set list for the name on the     */
 /*          row, which may be a mask such as SYS1.PARM* (LMDINIT    */
 /*          LEVEL and LMDDISP). A (member) part is ignored.         */
@@ -99,7 +98,7 @@
 /*   2026-11-24 SYNTAX/HALT trapped: save, close, free LIBDEF.      */
 /*   2026-11-24 TBOPEN/TBCREATE messages show rc; V documented.     */
 /*   2026-11-24 SF rewritten to run SuperC (ISRSUPC) search-for     */
-/*              for OS/390 2.7; new panel DSLFPS; no member list.   */
+/*              with a new panel DSLFPS; no member list.            */
 /*   2026-11-24 Invalid DSN on an empty list left no blank row      */
 /*              visible (ISPF scroll position); row is now kept.    */
 /*   2026-11-24 Move: redisplay restarts at row 1 so the moved      */
@@ -288,8 +287,8 @@ do forever
 
     when zlcmd = "" & issep then do
       /*------------------------------------------------------------*/
-      /* A separator was overtyped. ISPF 4.5 cannot protect single  */
-      /* model rows, so the typed text is discarded here and the    */
+      /* A separator was overtyped. Single model rows cannot be     */
+      /* protected, so the typed text is discarded here and the     */
       /* dashes are put back.                                       */
       /*------------------------------------------------------------*/
       if strip(typed) <> sepline then do
@@ -1137,8 +1136,7 @@ remove_trailing_blank_rows:
   return
 
 /*------------------------------------------------------------------*/
-/* do_srchfor - search a data set for a string with SuperC, since   */
-/* this ISPF level has no SRCHFOR command and no SF on option 3.4.  */
+/* do_srchfor - search a data set for a string with SuperC.         */
 /* A popup (panel DSLFPS) asks for the string, ignore-case and      */
 /* whole-word options; the last answers are kept in the ISPF        */
 /* profile. ISRSUPC is run in search-for mode (PARM SRCHCMP) with   */
@@ -1251,8 +1249,8 @@ do_srchfor:
         zerrsm = "SuperC error"
         zerrlm = "DSLF028 SuperC ended with rc="supcrc "for" dsn
       end
-      /* This ISPF level's BROWSE has no FILE keyword -- go through   */
-      /* LMINIT on the DD and browse the data id instead.             */
+      /* BROWSE is not given the DD name: go through LMINIT on the  */
+      /* DD and browse the data id instead.                         */
       "LMINIT DATAID(SFID) DDNAME(OUTDD)"
       if rc = 0 then do
         "CONTROL DISPLAY SAVE"

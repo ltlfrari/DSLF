@@ -7,8 +7,6 @@ DSLF is an ISPF application, written in REXX, that works much like the data set 
 - Arrange entries in your own order and divide them into blocks
 - Keep several named lists and switch between them
 
-It was written for OS/390 2.7 with ISPF 4.5. Other levels may behave differently.
-
 > [!WARNING]
 > ## CHANGE THE PANEL LIBRARY NAME BEFORE USE
 >
