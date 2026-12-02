@@ -7,8 +7,8 @@
 +on the blank line at the bottom of the list to add it.
 +
 +Line commands (enter in the Cmd column next to a row):
-+
 +  B   Browse        V   View        E   Edit
++  L   3.4 data set list; the only one of B V E SF L for a mask
 +  SF  Search every member of a PDS for a string using SuperC;
 +      a popup asks for the string and the ignore-case and
 +      whole-word options, then the listing is browsed

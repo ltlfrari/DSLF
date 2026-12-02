@@ -15,6 +15,11 @@
 /*          Used because this ISPF level has no SRCHFOR command     */
 /*          or option 3.4 SF. A popup (panel DSLFPS) asks for the   */
 /*          string and the ignore-case and whole-word options.      */
+/*   L    - Show the ISPF 3.4 data set list for the name on the     */
+/*          row, which may be a mask such as SYS1.PARM* (LMDINIT    */
+/*          LEVEL and LMDDISP). A (member) part is ignored.         */
+/*          It is the only one of B, V, E, SF and L allowed on a    */
+/*          data set mask; the others give DSLF053.                 */
 /*   D    - Delete the row from the list (does not touch the        */
 /*          data set itself)                                        */
 /*   M    - Mark this row to be moved                               */
@@ -86,6 +91,13 @@
 /*              after that row instead of at the end of the list.   */
 /*   2026-11-25 B/V/E on DSN(pattern) with no matching member gives */
 /*              DSLF050 instead of the ISRM018 dialog error popup.  */
+/*   2026-12-02 L line command: ISPF 3.4 list for the row's name    */
+/*              or mask.                                            */
+/*   2026-12-02 Rows are looked up by exact name: a mask ending in  */
+/*              * was reported as a duplicate of longer names.      */
+/*   2026-12-02 B/V/E/SF on a data set mask are refused (DSLF053).  */
+/*   2026-12-02 Unbalanced or empty ( ) and apostrophes are invalid */
+/*              names; B/V/E/SF/L on a saved one gives DSLF004.     */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -274,12 +286,8 @@ do forever
             /* and add the new name immediately after it.            */
             /*------------------------------------------------------*/
             newkey = zdsn
-            zdsn   = oldkey
-            zdi    = ""
-            zdsnd  = ""
-            "TBTOP" tbname
-            "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
-            "TBSCAN" tbname "NEXT NOREAD"
+            call find_row oldkey
+            rc = result
             if rc = 0 then do
               zdsn  = newkey
               zdsnd = newkey
@@ -316,12 +324,8 @@ do forever
       else do
         anchor = zdsn
         newid  = next_sepid()
-        zdsn   = anchor
-        "TBTOP" tbname
-        zdi = ""                  /* TBSARG uses every non-null variable */
-        zdsnd = ""                /* so only ZDSN may hold a value       */
-        "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
-        "TBSCAN" tbname "NEXT NOREAD"
+        call find_row anchor
+        rc = result
         if rc <> 0 then do
           zerrsm = "Separator failed"
           zerrlm = "DSLF039 Row not found for separator:" anchor "rc="rc
@@ -360,10 +364,32 @@ do forever
     /* is nothing to act on, and flagging the entry row as an       */
     /* error would leave a red blank row behind.                    */
     /*--------------------------------------------------------------*/
-    when zdsn = "" & wordpos(translate(zlcmd), "B V E SF") > 0 then do
+    when zdsn = "" & wordpos(translate(zlcmd), "B V E SF L") > 0 then do
       zerrsm = "No data set on row"
       zerrlm = "DSLF023 Enter a data set name on this row first"
       "SETMSG MSG(ISRZ002)"
+    end
+
+    when wordpos(lc, "B V E SF L") > 0 & \valid_dsn(zdsn) then do
+      /* a malformed name saved earlier: ISPF would raise a dialog  */
+      /* error popup (ISRG090 and the like) if handed it            */
+      zerrsm = "Invalid DSN"
+      zerrlm = "DSLF004 Invalid data set name:" zdsn
+      "SETMSG MSG(ISRZ002)"
+    end
+
+    when wordpos(lc, "B V E SF") > 0 & is_mask(zdsn) then do
+      zerrsm = lc "invalid, use L"          /* short area: 24 max  */
+      zerrlm = "DSLF053" lc "is invalid with a dataset mask, use L"
+      "SETMSG MSG(ISRZ002)"
+    end
+
+    when lc = "L" then do
+      zdi = ""                  /* a mask is not "not cataloged"    */
+      "TBPUT" tbname
+      "CONTROL DISPLAY SAVE"
+      call do_dslist zdsn
+      "CONTROL DISPLAY RESTORE"
     end
 
     when translate(zlcmd) = "B" then do
@@ -808,12 +834,31 @@ valid_dsn:
   procedure
   dsn = strip(arg(1))
   if dsn = "" then return 0
-  if pos("''", dsn) > 0 then return 0
+  if pos("'", dsn) > 0 then return 0       /* names are stored bare   */
   if left(dsn, 1) = "-" then return 0       /* -SEP-nnnnnn is reserved */
+  p = pos("(", dsn)
+  if p = 0 then do
+    if pos(")", dsn) > 0 then return 0
+  end
+  else do          /* exactly one (member or pattern), closed, at end */
+    if right(dsn, 1) <> ")" then return 0
+    mem = substr(dsn, p + 1, length(dsn) - p - 1)
+    if mem = "" | verify(mem, "()", "M") > 0 then return 0
+    if verify(mem, "*%", "M") = 0 & length(mem) > 8 then return 0
+  end
   call base_dsn dsn
   if length(result) = 0 then return 0
   if length(result) > 44 then return 0
   return 1
+
+/*------------------------------------------------------------------*/
+/* is_mask - 1 if the data set name part (not a member pattern) of  */
+/* arg(1) contains the wildcard * or %.                             */
+/*------------------------------------------------------------------*/
+is_mask:
+  procedure
+  call base_dsn arg(1)
+  return (verify(result, "*%", "M") > 0)
 
 /*------------------------------------------------------------------*/
 /* base_dsn - strip a trailing (member) or (pattern) qualifier      */
@@ -853,13 +898,8 @@ dsn_exists:
   dsn = zdsn
   dsd = zdsnd
   ind = zdi
-  "TBTOP" tbname
-  zdsn = dsn
-  zdi = ""                  /* TBSARG uses every non-null variable */
-  zdsnd = ""                /* so only ZDSN may hold a value       */
-  "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
-  "TBSCAN" tbname "NEXT NOREAD"
-  found = (rc = 0)
+  call find_row dsn
+  found = (result = 0)
 
   "TBBOTTOM" tbname
   zdsn    = dsn
@@ -905,6 +945,51 @@ members_match:
   return mres
 
 /*------------------------------------------------------------------*/
+/* do_dslist - display the ISPF 3.4 data set list for the name or   */
+/* mask in arg(1), taken as the Dsname Level; any (member) part is  */
+/* dropped. PF3 on the list returns here.                           */
+/*------------------------------------------------------------------*/
+do_dslist:
+  address ispexec
+  call base_dsn arg(1)
+  level = strip(result, "B", "'")
+  "CONTROL ERRORS RETURN"
+  "LMDINIT LISTID(DSLID) LEVEL("level")"
+  if rc <> 0 then do
+    zerrsm = "Invalid list mask"
+    zerrlm = "DSLF051 Cannot list" level "- rc="rc strip(zerrlm)
+    "SETMSG MSG(ISRZ002)"
+  end
+  else do
+    "LMDDISP LISTID("dslid")"
+    ddrc = rc
+    if ddrc <> 0 then do
+      zerrsm = "No data set list"
+      zerrlm = "DSLF052 No data set list for" level "- rc="ddrc strip(zerrlm)
+      "SETMSG MSG(ISRZ002)"
+    end
+    "LMDFREE LISTID("dslid")"
+  end
+  "CONTROL ERRORS CANCEL"
+  return
+
+/*------------------------------------------------------------------*/
+/* find_row - position on, and read, the row whose ZDSN is exactly  */
+/* arg(1). Returns 0 if found, else the TBSKIP return code. TBSARG  */
+/* is not used: it takes a value ending in * as a prefix search, so */
+/* the mask DAVE.MISC* would "find" DAVE.MISC.CNTL.                 */
+/*------------------------------------------------------------------*/
+find_row:
+  address ispexec
+  want = arg(1)
+  "TBTOP" tbname
+  do forever
+    "TBSKIP" tbname
+    if rc <> 0 then return rc
+    if zdsn == want then return 0
+  end
+
+/*------------------------------------------------------------------*/
 /* move_row - move the row named srcdsn to just before/after the    */
 /* row named tgtdsn. arg(1) is A, AF (after) or BF (before).        */
 /* Deletes the source row, locates the target row (unaffected by    */
@@ -920,12 +1005,8 @@ move_row:
   tgtdsn = arg(3)
 
   /* Locate and remove the source row, keeping its data             */
-  zdsn = srcdsn
-  "TBTOP" tbname
-  zdi = ""                  /* TBSARG uses every non-null variable */
-  zdsnd = ""                /* so only ZDSN may hold a value       */
-  "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
-  "TBSCAN" tbname "NEXT"
+  call find_row srcdsn
+  rc = result
   if rc <> 0 then do
     zerrsm = "Move failed"
     zerrlm = "DSLF020 Source row not found for move:" srcdsn "rc="rc
@@ -940,15 +1021,11 @@ move_row:
   /* Locate the target row (source is already gone, so this scan    */
   /* cannot land back on the row just deleted)                      */
   /*----------------------------------------------------------------*/
-  zdsn = tgtdsn
   if tgtdsn = "" then
-    "TBBOTTOM" tbname         /* blank entry row: a scan cannot match */
-  else do                     /* a null ZDSN, so go straight to it    */
-    "TBTOP" tbname
-    zdi = ""                  /* TBSARG uses every non-null variable */
-    zdsnd = ""                /* so only ZDSN may hold a value       */
-    "TBSARG" tbname "NAMECOND(ZDSN,EQ)"
-    "TBSCAN" tbname "NEXT NOREAD"
+    "TBBOTTOM" tbname         /* the blank entry row is always last   */
+  else do
+    call find_row tgtdsn
+    rc = result
   end
   if rc <> 0 then do
     /* Put the source row back at the top rather than lose it       */
