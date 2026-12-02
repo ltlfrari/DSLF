@@ -49,7 +49,29 @@
 /* follows the last real entry so there is always somewhere to      */
 /* type a new name.                                                 */
 /*                                                                  */
-/* The list of data sets is kept in ISPF table DSLFTB2, saved to    */
+/* Named lists. Command ===> accepts (names are 1-16 characters):   */
+/*   SAVE name       - save the list being viewed as a new list;    */
+/*                     refused if that list already exists          */
+/*   REPLACE name    - overwrite an existing list (DEFAULT may be   */
+/*                     replaced) with the list being viewed         */
+/*   LOAD [name]     - view another list; with no name, DEFAULT     */
+/*   LISTS           - popup of the lists (panel DSLFPL); enter S   */
+/*                     next to one to view it, END to cancel.       */
+/*                     PF11 on the list panel does the same (set    */
+/*                     only while that panel is displayed).         */
+/*   RENAME old new  - rename a list (not DEFAULT)                  */
+/*   DELETE name     - delete a list after confirmation (popup      */
+/*                     DSLFPD); deleting the list being viewed      */
+/*                     drops back to DEFAULT. Not DEFAULT.          */
+/* After SAVE, REPLACE or LOAD the named list is the one viewed,    */
+/* and later changes are saved to it. TSO DSLF name starts with     */
+/* that list; with no name the list DEFAULT is used.                */
+/*                                                                  */
+/* DEFAULT is ISPF table DSLFTB2. Every other list has its own      */
+/* table, DSLLnnnn; the catalog table DSLFCAT maps list names to    */
+/* them.                                                            */
+/*                                                                  */
+/* The DEFAULT list is kept in ISPF table DSLFTB2, saved to         */
 /* the table library allocated to ddname ISPTABL, so it persists    */
 /* across DSLF invocations and across ISPF sessions. The table      */
 /* is re-saved after every add, delete or move, and again on        */
@@ -98,9 +120,14 @@
 /*   2026-12-02 B/V/E/SF on a data set mask are refused (DSLF053).  */
 /*   2026-12-02 Unbalanced or empty ( ) and apostrophes are invalid */
 /*              names; B/V/E/SF/L on a saved one gives DSLF004.     */
+/*   2026-12-02 Named lists: SAVE, REPLACE, LOAD, RENAME, DELETE    */
+/*              commands, TSO DSLF name; new panels DSLFPD, DSLFH1. */
+/*   2026-12-02 LISTS command: pick a list from a popup (DSLFPL).   */
+/*   2026-12-02 PF11 on the list panel is a shortcut for LISTS.     */
 /*------------------------------------------------------------------*/
 
 trace off
+parse upper arg startname .
 address ispexec
 signal on syntax name rexx_err
 signal on halt   name rexx_err
@@ -114,6 +141,11 @@ libdefon = 0                  /* ISPPLIB LIBDEF is in effect        */
 tbopen   = 0                  /* DSLFTB2 is open in storage         */
 dirty    = 0                  /* table changed since last TBSAVE    */
 savewarn = 0                  /* save-failed message already shown  */
+cattb    = "DSLFCAT"          /* catalog of named lists             */
+catopen  = 0                  /* catalog table is open              */
+dlist    = "DEFAULT"          /* name of the list being viewed      */
+pendcmd  = ""                 /* Command ===> input not yet acted on */
+pfheld   = 0                  /* PF11 is temporarily set to LISTS    */
 
 /*------------------------------------------------------------------*/
 /* ISRZ002's .ALARM/.HELP control variables read &ZERRALRM/&ZERRHM; */
@@ -169,6 +201,18 @@ end
 
 call ensure_blank_row
 
+if startname <> "" & startname <> "DEFAULT" then do
+  call list_table startname
+  starttb = result
+  if starttb = "" then do
+    zerrsm = "List not found"
+    zerrlm = "DSLF056 List" startname "not found; showing DEFAULT"
+    "SETMSG MSG(ISRZ002)"
+  end
+  else
+    call switch_list startname, starttb
+end
+
 /*------------------------------------------------------------------*/
 /* Main display loop                                                */
 /*------------------------------------------------------------------*/
@@ -180,6 +224,7 @@ first   = 1
 redisp  = 0                   /* restart display at row 1 next time */
 
 do forever
+  call pf11_take
   if first then do
     "TBTOP" tbname
     "TBDISPL" tbname "PANEL(DSLFP0)"
@@ -197,6 +242,7 @@ do forever
   else
     "TBDISPL" tbname          /* drain any pending selected rows    */
   dispcc = rc
+  call pf11_give
 
   if dispcc = 8 then leave    /* END / no rows, PF3                 */
 
@@ -212,13 +258,17 @@ do forever
   /* reload the row's own columns so ZDSN (the key, which is not on  */
   /* the panel), ZDI and ZDSND hold the table's values.              */
   /*----------------------------------------------------------------*/
+  if zcmd <> "" then pendcmd = strip(zcmd)
+  nsel  = ztdsels + 0           /* 0 = no row was entered on        */
   typed = zdsnd
-  "TBGET" tbname
+  if nsel > 0 then "TBGET" tbname
   issep = (left(zdsn, 5) = "-SEP-")
   lc    = translate(zlcmd)
 
   /* Process the row the cursor was on / that was line-cmd'd        */
   select
+    when nsel = 0 then nop      /* only Enter or a command          */
+
     when zlcmd = "" & issep then do
       /*------------------------------------------------------------*/
       /* A separator was overtyped. ISPF 4.5 cannot protect single  */
@@ -570,6 +620,13 @@ do forever
     dirty = 0
   end
 
+  /* A list command waits until every row entered with it is done   */
+  if nsel <= 1 & pendcmd <> "" then do
+    call list_command pendcmd
+    pendcmd = ""
+    redisp  = 1                 /* fresh display, command line clear */
+  end
+
   zlcmd = ""
   zcmd  = ""                  /* never leave a stale Command ===>   */
 end
@@ -602,6 +659,7 @@ rexx_err:
   signal off syntax
   signal off halt
   address ispexec
+  if pfheld then call pf11_give
   if errcond = "HALT" then
     zerrlm = "DSLF026 DSLF halted at line" errln
   else
@@ -610,6 +668,8 @@ rexx_err:
   zerrsm = "DSLF error"
   if oldopen then
     "TBEND" oldtb
+  if catopen then
+    "TBEND" cattb
   if tbopen then do
     call remove_trailing_blank_rows
     call save_table
@@ -618,6 +678,420 @@ rexx_err:
   "SETMSG MSG(ISRZ002)"
   call release_plib
   exit 12
+
+/*------------------------------------------------------------------*/
+/* list_command - carry out SAVE, REPLACE, LOAD, RENAME or DELETE   */
+/* typed on Command ===>.                                           */
+/*------------------------------------------------------------------*/
+list_command:
+  address ispexec
+  parse upper arg verb name1 name2 extra
+  if verb = "LOAD" & name1 = "" then name1 = "DEFAULT"
+  select
+    when wordpos(verb, "SAVE REPLACE LOAD DELETE") > 0 then
+      if name1 = "" | name2 <> "" then
+        call say_msg "Name needed", "DSLF066 Use" verb "name"
+      else if \valid_list(name1) then
+        call say_msg "Invalid list name", "DSLF054 Invalid list name:" name1
+      else if verb = "SAVE"    then call cmd_save name1
+      else if verb = "REPLACE" then call cmd_replace name1
+      else if verb = "LOAD"    then call cmd_load name1
+      else call cmd_delete name1
+    when verb = "LISTS" then
+      if name1 <> "" then
+        call say_msg "LISTS takes no name", "DSLF066 Use LISTS"
+      else call cmd_lists
+    when verb = "RENAME" then
+      if name2 = "" | extra <> "" then
+        call say_msg "Two names needed", "DSLF066 Use RENAME oldname newname"
+      else if \valid_list(name1) then
+        call say_msg "Invalid list name", "DSLF054 Invalid list name:" name1
+      else if \valid_list(name2) then
+        call say_msg "Invalid list name", "DSLF054 Invalid list name:" name2
+      else call cmd_rename name1, name2
+    otherwise
+      call say_msg "Invalid command", "DSLF066 Invalid command:" verb ,
+                   "- use LISTS, SAVE, REPLACE, LOAD, RENAME or DELETE"
+  end
+  return
+
+cmd_save:
+  newname = arg(1)
+  call list_table newname
+  if result <> "" then do
+    call say_msg "List already exists", "DSLF055 List" newname ,
+                 "already exists; use REPLACE" newname
+    return
+  end
+  call new_table
+  newtb = result
+  if newtb = "" then return
+  call copy_list newtb
+  if result <> 0 then return
+  call cat_add newname, newtb
+  if result <> 0 then return
+  call switch_list newname, newtb
+  if result = 0 then
+    call say_msg "List saved", "DSLF057 Saved as list" newname
+  return
+
+cmd_replace:
+  repname = arg(1)
+  call list_table repname
+  reptb = result
+  if reptb = "" then do
+    call say_msg "List not found", "DSLF056 List" repname ,
+                 "not found; use SAVE" repname
+    return
+  end
+  if repname = dlist then do
+    call say_msg "Already viewing it", "DSLF067" repname ,
+                 "is the list being viewed; it is already saved"
+    return
+  end
+  call copy_list reptb
+  if result <> 0 then return
+  call switch_list repname, reptb
+  if result = 0 then
+    call say_msg "List replaced", "DSLF058 Replaced list" repname
+  return
+
+cmd_load:
+  ldname = arg(1)
+  call list_table ldname
+  ldtb = result
+  if ldtb = "" then do
+    call say_msg "List not found", "DSLF056 List" ldname "not found"
+    return
+  end
+  call switch_list ldname, ldtb
+  if result = 0 then
+    call say_msg "List loaded", "DSLF059 Loaded list" ldname
+  return
+
+cmd_delete:
+  dlname = arg(1)
+  if dlname = "DEFAULT" then do
+    call say_msg "Cannot delete DEFAULT", ,
+                 "DSLF061 The DEFAULT list cannot be deleted"
+    return
+  end
+  call list_table dlname
+  dltb = result
+  if dltb = "" then do
+    call say_msg "List not found", "DSLF056 List" dlname "not found"
+    return
+  end
+  zcmd = ""
+  "ADDPOP ROW(5) COLUMN(8)"
+  "DISPLAY PANEL(DSLFPD)"
+  popr = rc
+  "REMPOP"
+  if popr <> 0 | zcmd <> "" then do
+    call say_msg "Delete cancelled", "DSLF064 List" dlname "not deleted"
+    return
+  end
+  if dlname = dlist then do
+    call switch_list "DEFAULT", "DSLFTB2"
+    if result <> 0 then return
+  end
+  "CONTROL ERRORS RETURN"
+  "TBERASE" dltb "LIBRARY(ISPTABL)"
+  erc = rc
+  "CONTROL ERRORS CANCEL"
+  if erc > 8 then do                    /* 8 = no such table       */
+    call say_msg "Delete failed", "DSLF065 Cannot erase table" dltb ,
+                 "for list" dlname "- rc="erc
+    return
+  end
+  call cat_delete dlname
+  if result = 0 then
+    call say_msg "List deleted", "DSLF060 Deleted list" dlname
+  return
+
+cmd_rename:
+  fromname = arg(1)
+  toname   = arg(2)
+  if fromname = "DEFAULT" then do
+    call say_msg "Cannot rename DEFAULT", ,
+                 "DSLF062 The DEFAULT list cannot be renamed"
+    return
+  end
+  call list_table fromname
+  fromtb = result
+  if fromtb = "" then do
+    call say_msg "List not found", "DSLF056 List" fromname "not found"
+    return
+  end
+  call list_table toname
+  if result <> "" then do
+    call say_msg "List already exists", "DSLF055 List" toname ,
+                 "already exists"
+    return
+  end
+  call cat_add toname, fromtb
+  if result <> 0 then return
+  call cat_delete fromname
+  if result <> 0 then return
+  if dlist = fromname then dlist = toname
+  call say_msg "List renamed", "DSLF063 Renamed list" fromname "to" toname
+  return
+
+/*------------------------------------------------------------------*/
+/* cmd_lists - show every list in a popup, DEFAULT first and the    */
+/* rest in name order, the one being viewed marked *. S next to a   */
+/* name loads it; END leaves things as they are. DSLFLSTS is a      */
+/* temporary table, never written to disk.                          */
+/*------------------------------------------------------------------*/
+cmd_lists:
+  address ispexec
+  call cat_open
+  if result <> 0 then return
+  lstb   = "DSLFLSTS"
+  others = ""
+  "TBTOP" cattb
+  do forever
+    "TBSKIP" cattb
+    if rc <> 0 then leave
+    others = others lname
+  end
+  call cat_close 0
+  "TBCREATE" lstb "NAMES(LNAME,LCUR) NOWRITE REPLACE"
+  do li = 1 to words(others)
+    lname = word(others, li)
+    lcur  = ""
+    if lname = dlist then lcur = "*"
+    "TBADD" lstb
+  end
+  if words(others) > 1 then "TBSORT" lstb "FIELDS(LNAME,C,A)"
+  "TBTOP" lstb
+  lname = "DEFAULT"
+  lcur  = ""
+  if lname = dlist then lcur = "*"
+  "TBADD" lstb                          /* after the top: first row */
+
+  pick = ""
+  "ADDPOP ROW(3) COLUMN(10)"
+  do while pick = ""
+    lsel = ""
+    zcmd = ""
+    "TBTOP" lstb
+    "TBDISPL" lstb "PANEL(DSLFPL)"
+    if rc >= 8 then leave               /* END - nothing chosen     */
+    left_ = ztdsels + 0
+    chosen = ""
+    wrong  = ""
+    do while left_ > 0
+      select
+        when translate(strip(lsel)) = "S" then chosen = chosen lname
+        when strip(lsel) = "" then nop
+        otherwise wrong = strip(lsel)
+      end
+      if left_ = 1 then leave
+      lsel = ""
+      "TBDISPL" lstb
+      if rc >= 8 then leave
+      left_ = ztdsels + 0
+    end
+    if wrong <> "" then
+      call say_msg "Enter S to select", "DSLF068 Invalid selection" wrong ,
+                   "- enter S next to one list"
+    else if words(chosen) > 1 then
+      call say_msg "Select only one", "DSLF068 Enter S next to one list only"
+    else
+      pick = strip(chosen)
+  end
+  "REMPOP"
+  "TBEND" lstb
+  zcmd = ""
+  if pick <> "" then call cmd_load pick
+  return
+
+/*------------------------------------------------------------------*/
+/* PF11 as a shortcut for LISTS. ISPF handles the usual PF11       */
+/* setting (RIGHT) itself on a table display and never tells the    */
+/* dialog, so PF11 is set to LISTS only while the list panel is     */
+/* being displayed, and the user's own setting is put back as soon  */
+/* as the display returns (so EDIT, BROWSE and the rest see it).    */
+/* On a 12-key terminal the PF11 key takes its definition from      */
+/* ZPF23 or ZPF11, depending on the primary range, so both are set. */
+/*------------------------------------------------------------------*/
+pf11_take:
+  address ispexec
+  "VGET (ZPF11 ZPF23) PROFILE"
+  userpf11 = zpf11
+  userpf23 = zpf23
+  zpf11    = "LISTS"
+  zpf23    = "LISTS"
+  "VPUT (ZPF11 ZPF23) PROFILE"
+  pfheld = 1
+  return
+
+pf11_give:
+  address ispexec
+  zpf11 = userpf11
+  zpf23 = userpf23
+  "VPUT (ZPF11 ZPF23) PROFILE"
+  pfheld = 0
+  return
+
+say_msg:
+  zerrsm = arg(1)
+  zerrlm = arg(2)
+  address ispexec "SETMSG MSG(ISRZ002)"
+  return
+
+valid_list:
+  procedure
+  nm = arg(1)
+  first = "ABCDEFGHIJKLMNOPQRSTUVWXYZ@#$"
+  if nm = "" | length(nm) > 16 then return 0
+  if verify(left(nm, 1), first) > 0 then return 0
+  return (verify(nm, first"0123456789_-") = 0)
+
+/*------------------------------------------------------------------*/
+/* switch_list - save and close the list being viewed and open list */
+/* arg(1), held in table arg(2). Returns 0, or the TBOPEN return    */
+/* code after reopening the previous list.                          */
+/*------------------------------------------------------------------*/
+switch_list:
+  address ispexec
+  toList = arg(1)
+  toTb   = arg(2)
+  call remove_trailing_blank_rows
+  call save_table
+  "TBEND" tbname
+  tbopen = 0
+  prevtb = tbname
+  tbname = toTb
+  "TBOPEN" tbname "LIBRARY(ISPTABL) WRITE SHARE"
+  swrc = rc
+  if swrc = 8 then do             /* never saved: start it empty     */
+    "TBCREATE" tbname "NAMES(ZDSN,ZDI,ZDSND) WRITE SHARE"
+    swrc = rc
+  end
+  if swrc <> 0 then do
+    call say_msg "List open failed", "DSLF065 Cannot open table" tbname ,
+                 "for list" toList "- rc="swrc
+    tbname = prevtb
+    "TBOPEN" tbname "LIBRARY(ISPTABL) WRITE SHARE"
+  end
+  else
+    dlist = toList
+  tbopen = 1
+  call ensure_blank_row
+  zsrcdsn  = ""                   /* a mark belongs to one list      */
+  savewarn = 0
+  redisp   = 1
+  return swrc
+
+/*------------------------------------------------------------------*/
+/* copy_list - write the list being viewed to table arg(1) in the   */
+/* table library. Returns the TBSAVE return code.                   */
+/*------------------------------------------------------------------*/
+copy_list:
+  address ispexec
+  copytb = arg(1)
+  call remove_trailing_blank_rows
+  "TBSAVE" tbname "NAME("copytb") LIBRARY(ISPTABL)"
+  cprc = rc
+  call ensure_blank_row
+  if cprc <> 0 then
+    call say_msg "Save failed", "DSLF065 Cannot write table" copytb ,
+                 "- rc="cprc
+  return cprc
+
+/*------------------------------------------------------------------*/
+/* Catalog of named lists: table DSLFCAT, key LNAME, column LTABLE. */
+/* It is opened only for the duration of each operation. DEFAULT is */
+/* not in it: it is always table DSLFTB2.                           */
+/*------------------------------------------------------------------*/
+cat_open:
+  address ispexec
+  "TBOPEN" cattb "LIBRARY(ISPTABL) WRITE"
+  corc = rc
+  if corc = 8 then do
+    "TBCREATE" cattb "KEYS(LNAME) NAMES(LTABLE) WRITE"
+    corc = rc
+  end
+  if corc = 0 then catopen = 1
+  else
+    call say_msg "Catalog failed", "DSLF065 Cannot open list catalog" ,
+                 cattb "- rc="corc
+  return corc
+
+cat_close:                        /* arg(1) = 1 to write it out      */
+  address ispexec
+  ccrc = 0
+  if arg(1) = 1 then do
+    "TBCLOSE" cattb "LIBRARY(ISPTABL)"
+    ccrc = rc
+    if ccrc <> 0 then do
+      "TBEND" cattb
+      call say_msg "Catalog failed", "DSLF065 Cannot save list catalog" ,
+                   cattb "- rc="ccrc
+    end
+  end
+  else
+    "TBEND" cattb
+  catopen = 0
+  return ccrc
+
+list_table:                       /* table of list arg(1), or ""     */
+  address ispexec
+  lname = arg(1)
+  if lname = "DEFAULT" then return "DSLFTB2"
+  call cat_open
+  if result <> 0 then return ""
+  ltable = ""
+  "TBGET" cattb
+  if rc <> 0 then ltable = ""
+  found_tb = ltable
+  call cat_close 0
+  return found_tb
+
+new_table:                        /* an unused DSLLnnnn, or ""       */
+  address ispexec
+  call cat_open
+  if result <> 0 then return ""
+  hi = 0
+  "TBTOP" cattb
+  do forever
+    "TBSKIP" cattb
+    if rc <> 0 then leave
+    tbno = substr(ltable, 5)
+    if datatype(tbno, "W") then hi = max(hi, tbno + 0)
+  end
+  call cat_close 0
+  return "DSLL"right(hi + 1, 4, "0")
+
+cat_add:
+  address ispexec
+  addname = arg(1)
+  addtb   = arg(2)
+  call cat_open
+  if result <> 0 then return 8
+  lname  = addname
+  ltable = addtb
+  "TBADD" cattb
+  if rc <> 0 then do
+    call say_msg "Catalog failed", "DSLF065 Cannot add list" addname ,
+                 "- rc="rc
+    call cat_close 0
+    return 8
+  end
+  call cat_close 1
+  return result
+
+cat_delete:
+  address ispexec
+  delname = arg(1)
+  call cat_open
+  if result <> 0 then return 8
+  lname = delname
+  "TBDELETE" cattb
+  call cat_close 1
+  return result
 
 /*------------------------------------------------------------------*/
 /* save_table - write DSLFTBL to the ISPTABL library. A failure     */

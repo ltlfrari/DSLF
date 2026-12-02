@@ -1,0 +1,18 @@
+)ATTR
+  @ TYPE(TEXT)   INTENS(HIGH) COLOR(YELLOW)
+  ! TYPE(OUTPUT) INTENS(HIGH) COLOR(TURQ)
+  % TYPE(TEXT)   INTENS(HIGH)
+  + TYPE(TEXT)   INTENS(LOW)
+)BODY WINDOW(56,18)
+@               Data Set Lists                     +
+%Command ===>_ZCMD                   %Scroll ===>_SAMT+
++
++Enter%S+next to a list to view it,%END+to cancel.
++
+%Sel   List name          Current
+)MODEL
+_LSEL+!LNAME           +   !LCUR+
+)INIT
+  &SAMT = PAGE
+)PROC
+)END

@@ -1,0 +1,19 @@
+)ATTR
+  @ TYPE(TEXT)   INTENS(HIGH) COLOR(YELLOW)
+  ! TYPE(OUTPUT) INTENS(HIGH) COLOR(TURQ)
+  % TYPE(TEXT)   INTENS(HIGH)
+  + TYPE(TEXT)   INTENS(LOW)
+)BODY
+@             Data Set List - Confirm List Delete               +
+%Command ===>_ZCMD                                          +
++
++List to delete . : !DLNAME           +
++
++The list is removed permanently. The data sets named in it are
++not changed.
++
++ Press%Enter+to delete the list, or%END+to cancel.
+)INIT
+  .CURSOR = ZCMD
+)PROC
+)END

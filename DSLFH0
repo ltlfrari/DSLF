@@ -22,6 +22,7 @@
 +      can also be D, M, A, AF, BF (moved or a target) but not
 +      B, V, E or SF; it cannot be typed over.
 +
-+The list is saved automatically and is shown again next time.
++Changes are saved automatically.%ENTER+for named list commands.
 )PROC
+  &ZCONT = DSLFH1
 )END

@@ -5,7 +5,7 @@
 )BODY EXPAND(||)
 %|-| @Data Set List Facility@ |-|
 %Command ===>_ZCMD                                     %Scroll ===>_ZSCR+
-%
++List . . . :@&DLIST
 %Cmd    Err  Data Set Name
 )MODEL
 _ZLCMD !ZDI )ZDSND
