@@ -51,7 +51,7 @@
 /* A name that is invalid or already listed stays on that blank     */
 /* row, with a message, so that it can be corrected by typing over  */
 /* it. It is not part of the list: blanking it, D, or leaving       */
-/* drops it.                                                        */
+/* drops it. Enter with nothing changed checks it again.            */
 /*                                                                  */
 /* Named lists. Command ===> accepts (names are 1-16 characters):   */
 /*   SAVE name       - save the list being viewed as a new list;    */
@@ -136,6 +136,9 @@
 /*              was accepted).                                      */
 /*   2026-12-02 SF popup: Ignore case and Whole word showed blank;  */
 /*              a blank now becomes the default, Y and N.           */
+/*   2026-12-02 Blank line under the list name on the main panel.   */
+/*   2026-12-02 A plain Enter rechecks rejected text on the blank   */
+/*              row; ISPF does not return an unchanged row.         */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -279,7 +282,9 @@ do forever
 
   /* Process the row the cursor was on / that was line-cmd'd        */
   select
-    when nsel = 0 then nop      /* only Enter or a command          */
+    when nsel = 0 then do       /* only Enter or a command          */
+      if pendcmd = "" then call recheck_entry
+    end
 
     when zlcmd = "" & issep then do
       /*------------------------------------------------------------*/
@@ -1367,6 +1372,36 @@ dsn_exists:
   zdsn    = dsn
   zdsnd   = dsd
   return found
+
+/*------------------------------------------------------------------*/
+/* recheck_entry - Enter was pressed with no row changed. ISPF does */
+/* not hand back an unchanged row, so look at the entry row here: if */
+/* it still holds rejected text, report it again, or add it if it   */
+/* is now acceptable (the entry it duplicated has since gone).      */
+/*------------------------------------------------------------------*/
+recheck_entry:
+  address ispexec
+  "TBBOTTOM" tbname
+  if rc <> 0 then return
+  if zdsn <> "" | zdsnd = "" then return    /* nothing waiting there  */
+  zdsn = zdsnd
+  if \valid_dsn(zdsn) then do
+    zerrsm = "Invalid DSN"
+    zerrlm = "DSLF004 Invalid data set name:" zdsn
+    "SETMSG MSG(ISRZ002)"
+    return
+  end
+  call dsn_exists               /* leaves us on the entry row again */
+  if result then do
+    zerrsm = "Duplicate DSN"
+    zerrlm = "DSLF010 Data set already in list:" zdsn
+    "SETMSG MSG(ISRZ002)"
+    return
+  end
+  "TBPUT" tbname
+  call ensure_blank_row
+  dirty = 1
+  return
 
 /*------------------------------------------------------------------*/
 /* members_match - for a name like DSN(PATTERN) return 1 if the     */
