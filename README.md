@@ -22,7 +22,7 @@ It was written for OS/390 2.7 with ISPF 4.5. Other levels may behave differently
 
 ## Documentation
 
-**Please read the [DSLF User Guide](DOC/DSLF%20User%20Guide.pdf) before installing or using DSLF.** It covers installation, every command and the messages.
+**Please read the [DSLF User Guide and Installation](DOC/DSLF%20User%20Guide%20and%20Installation.pdf) before installing or using DSLF.** Its section "How to Install DSLF" takes you through installation step by step; the rest covers every command and the messages.
 
 ## What is in this repository
 
@@ -30,7 +30,7 @@ It was written for OS/390 2.7 with ISPF 4.5. Other levels may behave differently
 |---|---|---|
 | `REXX` | The `DSLF` exec | A library in your `SYSEXEC` or `SYSPROC` concatenation |
 | `PANELS` | The ISPF panels and help panels | Your DSLF panel library |
-| `DOC` | The user guide (PDF) | Stays on your PC |
+| `DOC` | The user guide and installation instructions (PDF) | Stays on your PC |
 
 Transfer the exec and panels as **text** (ASCII mode in FTP), so that they are converted to EBCDIC. Each file name is the member name.
 
