@@ -20,7 +20,15 @@
 + Press%Enter+to search, or%END+to cancel.
 )INIT
   .CURSOR = SFSTR
+  IF (&SFCASE = &Z)
+    &SFCASE = Y
+  IF (&SFWORD = &Z)
+    &SFWORD = N
 )PROC
+  IF (&SFCASE = &Z)
+    &SFCASE = Y
+  IF (&SFWORD = &Z)
+    &SFWORD = N
   VER (&SFSTR,NB)
   VER (&SFCASE,LIST,Y,N)
   VER (&SFWORD,LIST,Y,N)

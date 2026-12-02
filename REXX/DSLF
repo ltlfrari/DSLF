@@ -134,6 +134,8 @@
 /*   2026-12-02 An invalid name on the blank row stays there too.   */
 /*              Names are checked qualifier by qualifier (AA/CC     */
 /*              was accepted).                                      */
+/*   2026-12-02 SF popup: Ignore case and Whole word showed blank;  */
+/*              a blank now becomes the default, Y and N.           */
 /*------------------------------------------------------------------*/
 
 trace off
