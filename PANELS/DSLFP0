@@ -1,14 +1,13 @@
 )ATTR
   @ TYPE(TEXT)   INTENS(HIGH) COLOR(YELLOW)
   ) TYPE(INPUT)  INTENS(HIGH) COLOR(GREEN)
-  ! TYPE(OUTPUT) INTENS(HIGH) COLOR(RED)
 )BODY EXPAND(||)
 %|-| @Data Set List Facility@ |-|
 %Command ===>_ZCMD                                     %Scroll ===>_ZSCR+
 +List . . . :@&DLIST
-%Cmd    Err  Data Set Name
+%Cmd    Data Set Name
 )MODEL
-_ZLCMD !ZDI )ZDSND
+_ZLCMD )ZDSND
 )INIT
   .HELP = DSLFH0
   VGET (ZSCR) PROFILE

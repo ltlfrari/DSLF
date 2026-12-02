@@ -48,6 +48,10 @@
 /* the list adds it to the list; a fresh blank row always           */
 /* follows the last real entry so there is always somewhere to      */
 /* type a new name.                                                 */
+/* A name that is invalid or already listed stays on that blank     */
+/* row, with a message, so that it can be corrected by typing over  */
+/* it. It is not part of the list: blanking it, D, or leaving       */
+/* drops it.                                                        */
 /*                                                                  */
 /* Named lists. Command ===> accepts (names are 1-16 characters):   */
 /*   SAVE name       - save the list being viewed as a new list;    */
@@ -79,11 +83,11 @@
 /* change. A REXX syntax error or HALT is trapped so the table      */
 /* is saved, closed and the LIBDEF released before exiting.         */
 /*                                                                  */
-/* The table has three columns: ZDSN (the key: the data set         */
-/* name, or a unique -SEP-nnnnnn id for a separator), ZDI (the      */
-/* error flag) and ZDSND (the text shown on the panel: the          */
-/* name, or a line of dashes). An old two-column table              */
-/* DSLFTBL is converted on first use and then deleted.              */
+/* The table has two columns: ZDSN (the key: the data set name, or  */
+/* a unique -SEP-nnnnnn id for a separator) and ZDSND (the text     */
+/* shown on the panel: the name, or a line of dashes). Tables made  */
+/* by earlier versions also have a ZDI column, which is ignored. An */
+/* old table DSLFTBL is converted on first use and then deleted.    */
 /*                                                                  */
 /* Change log:                                                      */
 /*   (undated) Initial version: B/V/E/SF/D/M/A/AF/BF, ISPTABL       */
@@ -124,6 +128,12 @@
 /*              commands, TSO DSLF name; new panels DSLFPD, DSLFH1. */
 /*   2026-12-02 LISTS command: pick a list from a popup (DSLFPL).   */
 /*   2026-12-02 PF11 on the list panel is a shortcut for LISTS.     */
+/*   2026-12-02 Err column and error flag (ZDI) removed, with       */
+/*              DSLF017 and DSLF018. A duplicate typed on the       */
+/*              blank row stays there to be corrected.              */
+/*   2026-12-02 An invalid name on the blank row stays there too.   */
+/*              Names are checked qualifier by qualifier (AA/CC     */
+/*              was accepted).                                      */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -132,7 +142,7 @@ address ispexec
 signal on syntax name rexx_err
 signal on halt   name rexx_err
 
-tbname   = "DSLFTB2"           /* three columns: ZDSN ZDI ZDSND      */
+tbname   = "DSLFTB2"           /* two columns: ZDSN ZDSND            */
 oldtb    = "DSLFTBL"           /* old two-column table (ZDSN ZDI)    */
 sepline  = copies("-", 60)     /* what a separator row displays      */
 oldopen  = 0                  /* old table is open (conversion)     */
@@ -180,7 +190,7 @@ libdefon = 1
 if rc = 0 then
   tbopen = 1
 else if rc = 8 then do
-  "TBCREATE" tbname "NAMES(ZDSN,ZDI,ZDSND) WRITE SHARE"
+  "TBCREATE" tbname "NAMES(ZDSN,ZDSND) WRITE SHARE"
   if rc > 0 then do
     zerrsm = "Table create failed"
     zerrlm = "DSLF001 Unable to create data set list table" tbname "- rc="rc
@@ -256,7 +266,7 @@ do forever
   /*----------------------------------------------------------------*/
   /* Keep what the screen returned in ZDSND (typed text), then       */
   /* reload the row's own columns so ZDSN (the key, which is not on  */
-  /* the panel), ZDI and ZDSND hold the table's values.              */
+  /* the panel) and ZDSND hold the table's values.                   */
   /*----------------------------------------------------------------*/
   if zcmd <> "" then pendcmd = strip(zcmd)
   nsel  = ztdsels + 0           /* 0 = no row was entered on        */
@@ -292,7 +302,11 @@ do forever
       /*------------------------------------------------------------*/
       newdsn = translate(strip(typed))
       oldkey = zdsn
-      if newdsn = "" | newdsn = oldkey then nop
+      if newdsn = "" & oldkey = "" & zdsnd <> "" then do
+        zdsnd = ""                  /* rejected name blanked out      */
+        "TBPUT" tbname
+      end
+      else if newdsn = "" | newdsn = oldkey then nop
       else do
         zdsn  = newdsn
         zdsnd = newdsn
@@ -300,35 +314,29 @@ do forever
           zerrsm = "Invalid DSN"
           zerrlm = "DSLF004 Invalid data set name:" zdsn
           "SETMSG MSG(ISRZ002)"
-          if oldkey = "" then do      /* typed on the entry row: blank it */
-            zdsn  = ""
-            zdsnd = ""
-            zdi   = ""
+          if oldkey = "" then do
+            /* typed on the entry row: leave the text to be corrected */
+            zdsn = ""
             "TBPUT" tbname
           end
-          call ensure_blank_row /* keep an entry row available        */
-          dirty = 1
+          /* else a listed name was overtyped: leave it unchanged     */
         end
         else do
           call dsn_exists
-          if result & oldkey <> "" then do
-            /* overtyped a listed name with one already listed: say so */
-            /* and leave the original row alone                        */
+          if result then do
             zerrsm = "Duplicate DSN"
             zerrlm = "DSLF010 Data set already in list:" zdsn
             "SETMSG MSG(ISRZ002)"
-          end
-          else if result then do
-            /*------------------------------------------------------*/
-            /* Leave the rejected name in place, marked red, instead */
-            /* of deleting it -- the user must change or clear it    */
-            /* before a fresh blank row is offered underneath it.    */
-            /*------------------------------------------------------*/
-            zerrsm  = "Duplicate DSN"
-            zerrlm  = "DSLF010 Data set already in list:" zdsn
-            zdi = "*"
-            "SETMSG MSG(ISRZ002)"
-            "TBPUT" tbname
+            if oldkey = "" then do
+              /*----------------------------------------------------*/
+              /* Typed on the entry row: leave the text there to be  */
+              /* corrected, but with no key it is still the blank    */
+              /* row, so it is not part of the list.                 */
+              /*----------------------------------------------------*/
+              zdsn = ""
+              "TBPUT" tbname
+            end
+            /* else a listed name was overtyped: leave it unchanged */
           end
           else if oldkey <> "" then do
             /*------------------------------------------------------*/
@@ -341,7 +349,6 @@ do forever
             if rc = 0 then do
               zdsn  = newkey
               zdsnd = newkey
-              zdi   = ""
               "TBADD" tbname
             end
             if rc = 0 then dirty = 1
@@ -353,7 +360,6 @@ do forever
             end
           end
           else do
-            zdi = ""
             "TBPUT" tbname
             call ensure_blank_row
             dirty = 1
@@ -383,7 +389,6 @@ do forever
         end
         else do
           zdsn  = newid
-          zdi   = ""
           zdsnd = sepline
           "TBADD" tbname
           if rc = 0 then do
@@ -410,9 +415,8 @@ do forever
     end
 
     /*--------------------------------------------------------------*/
-    /* B/V/E/SF need a data set name; on the blank entry row there  */
-    /* is nothing to act on, and flagging the entry row as an       */
-    /* error would leave a red blank row behind.                    */
+    /* B/V/E/SF/L need a data set name; on the blank entry row      */
+    /* there is nothing to act on.                                  */
     /*--------------------------------------------------------------*/
     when zdsn = "" & wordpos(translate(zlcmd), "B V E SF L") > 0 then do
       zerrsm = "No data set on row"
@@ -435,8 +439,6 @@ do forever
     end
 
     when lc = "L" then do
-      zdi = ""                  /* a mask is not "not cataloged"    */
-      "TBPUT" tbname
       "CONTROL DISPLAY SAVE"
       call do_dslist zdsn
       "CONTROL DISPLAY RESTORE"
@@ -446,9 +448,7 @@ do forever
       if \dsn_cataloged(zdsn) then do
         zerrsm  = "DSN not found"
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
-        zdi = "*"
         "SETMSG MSG(ISRZ002)"
-        "TBPUT" tbname
       end
       else if \members_match(zdsn) then do
         zerrsm = "No matching members"
@@ -456,8 +456,6 @@ do forever
         "SETMSG MSG(ISRZ002)"
       end
       else do
-        zdi = ""
-        "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
         "BROWSE DATASET('"bname"')"
         "CONTROL DISPLAY RESTORE"
@@ -468,9 +466,7 @@ do forever
       if \dsn_cataloged(zdsn) then do
         zerrsm  = "DSN not found"
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
-        zdi = "*"
         "SETMSG MSG(ISRZ002)"
-        "TBPUT" tbname
       end
       else if \members_match(zdsn) then do
         zerrsm = "No matching members"
@@ -478,8 +474,6 @@ do forever
         "SETMSG MSG(ISRZ002)"
       end
       else do
-        zdi = ""
-        "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
         "VIEW DATASET('"bname"')"
         "CONTROL DISPLAY RESTORE"
@@ -490,9 +484,7 @@ do forever
       if \dsn_cataloged(zdsn) then do
         zerrsm  = "DSN not found"
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
-        zdi = "*"
         "SETMSG MSG(ISRZ002)"
-        "TBPUT" tbname
       end
       else if \members_match(zdsn) then do
         zerrsm = "No matching members"
@@ -500,8 +492,6 @@ do forever
         "SETMSG MSG(ISRZ002)"
       end
       else do
-        zdi = ""
-        "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
         "EDIT DATASET('"bname"')"
         "CONTROL DISPLAY RESTORE"
@@ -512,13 +502,9 @@ do forever
       if \dsn_cataloged(zdsn) then do
         zerrsm  = "DSN not found"
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
-        zdi = "*"
         "SETMSG MSG(ISRZ002)"
-        "TBPUT" tbname
       end
       else do
-        zdi = ""
-        "TBPUT" tbname
         "CONTROL DISPLAY SAVE"
         call do_srchfor zdsn
         "CONTROL DISPLAY RESTORE"
@@ -529,16 +515,6 @@ do forever
       if zdsn = "" then do
         zerrsm = "Can't move blank"
         zerrlm = "DSLF012 The blank entry row cannot be moved"
-        "SETMSG MSG(ISRZ002)"
-      end
-      else if zdi = "*" then do
-        /*----------------------------------------------------------*/
-        /* A rejected duplicate sitting in the entry row, or a row  */
-        /* with an outstanding B/E/SF error, is not a stable list   */
-        /* entry to key a move off of.                              */
-        /*----------------------------------------------------------*/
-        zerrsm = "Can't move that"
-        zerrlm = "DSLF017 Cannot move a row flagged with an error"
         "SETMSG MSG(ISRZ002)"
       end
       else do
@@ -570,12 +546,6 @@ do forever
         zerrlm = "DSLF016 Cannot move a row after the blank entry row"
         "SETMSG MSG(ISRZ002)"
       end
-      else if zdsn <> "" & zdi = "*" then do
-        zerrsm = "Bad target"
-        zerrlm = "DSLF018 Cannot move relative to a row" ,
-                 "flagged with an error"
-        "SETMSG MSG(ISRZ002)"
-      end
       else do
         movedsn = zsrcdsn
         if left(movedsn, 5) = "-SEP-" then movedsn = "separator line"
@@ -603,9 +573,17 @@ do forever
     end
 
     when translate(zlcmd) = "D" then do
-      "TBDELETE" tbname
-      call ensure_blank_row
-      dirty = 1
+      if zdsn = "" then do
+        /* The entry row is only cleared. Deleting it, when it is the */
+        /* last row left, gives a display with no row to type on.     */
+        zdsnd = ""
+        "TBPUT" tbname
+      end
+      else do
+        "TBDELETE" tbname
+        call ensure_blank_row
+        dirty = 1
+      end
     end
 
     otherwise do
@@ -967,7 +945,7 @@ switch_list:
   "TBOPEN" tbname "LIBRARY(ISPTABL) WRITE SHARE"
   swrc = rc
   if swrc = 8 then do             /* never saved: start it empty     */
-    "TBCREATE" tbname "NAMES(ZDSN,ZDI,ZDSND) WRITE SHARE"
+    "TBCREATE" tbname "NAMES(ZDSN,ZDSND) WRITE SHARE"
     swrc = rc
   end
   if swrc <> 0 then do
@@ -1132,7 +1110,6 @@ ensure_blank_row:
     return                    /* last row is already blank          */
   zdsn    = ""
   zdsnd   = ""
-  zdi = ""
   "TBADD" tbname "ORDER"
   return
 
@@ -1298,32 +1275,42 @@ do_srchfor:
   return
 
 /*------------------------------------------------------------------*/
-/* valid_dsn - light-weight sanity check on an entered data set     */
-/* name before it is added to the list. A trailing member name or   */
-/* pattern in parentheses, e.g. DSN(*XX*), is allowed; only the     */
-/* data set name portion is length-checked against the 44-char      */
-/* DSN limit.                                                       */
+/* valid_dsn - 1 if arg(1) is a well formed data set name or mask,  */
+/* optionally followed by one (member or pattern). The name is at   */
+/* most 44 characters of qualifiers separated by single periods.    */
 /*------------------------------------------------------------------*/
 valid_dsn:
   procedure
   dsn = strip(arg(1))
-  if dsn = "" then return 0
-  if pos("'", dsn) > 0 then return 0       /* names are stored bare   */
-  if left(dsn, 1) = "-" then return 0       /* -SEP-nnnnnn is reserved */
   p = pos("(", dsn)
-  if p = 0 then do
-    if pos(")", dsn) > 0 then return 0
-  end
-  else do          /* exactly one (member or pattern), closed, at end */
+  if p > 0 then do              /* one (member or pattern) at end   */
     if right(dsn, 1) <> ")" then return 0
-    mem = substr(dsn, p + 1, length(dsn) - p - 1)
-    if mem = "" | verify(mem, "()", "M") > 0 then return 0
-    if verify(mem, "*%", "M") = 0 & length(mem) > 8 then return 0
+    if \valid_part(substr(dsn, p + 1, length(dsn) - p - 1), "") then
+      return 0
+    dsn = left(dsn, p - 1)
   end
-  call base_dsn dsn
-  if length(result) = 0 then return 0
-  if length(result) > 44 then return 0
+  if dsn = "" | length(dsn) > 44 then return 0
+  if right(dsn, 1) = "." then return 0
+  do while dsn <> ""
+    parse var dsn qual "." dsn
+    if \valid_part(qual, "-") then return 0
+  end
   return 1
+
+/*------------------------------------------------------------------*/
+/* valid_part - 1 if arg(1) is a valid qualifier or member name:    */
+/* first character A-Z @ # $, the rest also 0-9 and any character   */
+/* in arg(2) (hyphen, for a qualifier). The wildcards * and % may   */
+/* appear anywhere. At most 8 characters, not counting any *.       */
+/*------------------------------------------------------------------*/
+valid_part:
+  procedure
+  parse arg part, extra
+  first = "ABCDEFGHIJKLMNOPQRSTUVWXYZ@#$*%"
+  if part = "" then return 0
+  if verify(left(part, 1), first) > 0 then return 0
+  if verify(part, first"0123456789"extra) > 0 then return 0
+  return length(space(translate(part, " ", "*"), 0)) <= 8
 
 /*------------------------------------------------------------------*/
 /* is_mask - 1 if the data set name part (not a member pattern) of  */
@@ -1371,14 +1358,12 @@ dsn_exists:
   address ispexec
   dsn = zdsn
   dsd = zdsnd
-  ind = zdi
   call find_row dsn
   found = (result = 0)
 
   "TBBOTTOM" tbname
   zdsn    = dsn
   zdsnd   = dsd
-  zdi = ind
   return found
 
 /*------------------------------------------------------------------*/
@@ -1469,7 +1454,7 @@ find_row:
 /* Deletes the source row, locates the target row (unaffected by    */
 /* the delete since source and target are always different rows),   */
 /* and re-adds the source row's data at the requested position.     */
-/* Leaves zdsn/zdi holding the moved row's data and the current     */
+/* Leaves zdsn/zdsnd holding the moved row's data and the current   */
 /* row pointer on that row when done.                               */
 /*------------------------------------------------------------------*/
 move_row:
@@ -1487,7 +1472,6 @@ move_row:
     "SETMSG MSG(ISRZ002)"
     return 0
   end
-  srczdi = zdi
   srcznd = zdsnd
   "TBDELETE" tbname
 
@@ -1504,7 +1488,6 @@ move_row:
   if rc <> 0 then do
     /* Put the source row back at the top rather than lose it       */
     zdsn  = srcdsn
-    zdi   = srczdi
     zdsnd = srcznd
     "TBTOP" tbname
     "TBADD" tbname
@@ -1520,7 +1503,6 @@ move_row:
   end
 
   zdsn  = srcdsn
-  zdi   = srczdi
   zdsnd = srcznd
   "TBADD" tbname
   if rc <> 0 then do
@@ -1582,7 +1564,6 @@ convert_old_table:
     end
     else
       zdsnd = zdsn
-    zdi = ""
     "TBADD" tbname                          /* appends, keeping order  */
     nconv = nconv + 1
   end
