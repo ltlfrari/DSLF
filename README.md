@@ -33,3 +33,9 @@ DSLF is an ISPF application, written in REXX, that works much like the data set 
 Transfer the exec and panels as **text** (ASCII mode in FTP), so that they are converted to EBCDIC. Each file name is the member name.
 
 Once installed, start DSLF from an ISPF command line with `TSO DSLF`.
+
+## License
+
+DSLF is Copyright © 2026 David E. Ellis. It is free to download, install, run, copy and modify for personal use or internal business purposes, including on commercial mainframe systems. You may not distribute it, or modified versions of it, to third parties without prior written permission. It is provided as is, without warranty.
+
+This is only a summary. The [LICENSE](LICENSE) file has the full terms.
