@@ -10,12 +10,12 @@ DSLF is an ISPF application, written in REXX, that works much like the data set 
 > [!WARNING]
 > ## CHANGE THE PANEL LIBRARY NAME BEFORE USE
 >
-> The exec `REXX/DSLF` expects its panels in the data set **`DAVE.DSLF.PANELS`**.
+> The exec `REXX/DSLF` is supplied with the placeholder **`hlq.DSLF.PANELS`** as the location of its panels. DSLF will not start until it is changed.
 >
-> **You must edit the exec** and change this line to the name of the data set that holds the panels on your system:
+> **You must edit the exec** and change this line to the location of the panels, that is, the name of the data set that holds them on your system (`hlq` stands for your high-level qualifier):
 >
 > ```rexx
-> plibdsn  = "DAVE.DSLF.PANELS"
+> plibdsn  = "hlq.DSLF.PANELS"
 > ```
 
 ## Documentation

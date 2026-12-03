@@ -1,5 +1,59 @@
 /* REXX */
 /*------------------------------------------------------------------*/
+/* DSLF - INTERNAL USE SOFTWARE LICENSE                             */
+/*                                                                  */
+/* Copyright (C) 2026 David E. Ellis. All rights reserved except as */
+/* expressly granted below.                                         */
+/*                                                                  */
+/* 1. Permission. Subject to this license, the copyright holder     */
+/*    grants any recipient a worldwide, royalty-free, nonexclusive  */
+/*    license to download, install, execute, copy and modify DSLF   */
+/*    and its accompanying documentation for personal use or        */
+/*    internal business purposes. Installation and use on multiple  */
+/*    systems, including commercial mainframe systems, is permitted */
+/*    without charge. Organizations may make internal copies        */
+/*    available to their personnel and contractors acting solely on */
+/*    their behalf for these purposes, subject to the same terms.   */
+/*                                                                  */
+/* 2. Restrictions. Except as permitted by applicable law or        */
+/*    independently granted rights, recipients may not distribute,  */
+/*    publish, sublicense, sell, rent or otherwise make copies of   */
+/*    DSLF or its modified versions available to third parties      */
+/*    outside the internal-use permission above without prior       */
+/*    written permission from the copyright holder. This does not   */
+/*    prohibit charging for unrelated services or using DSLF        */
+/*    internally in a commercial business. Ordinary viewing and     */
+/*    forking permitted by GitHub's Terms of Service are not        */
+/*    restricted by this license.                                   */
+/*                                                                  */
+/* 3. Notices and ownership. Retain existing copyright and license  */
+/*    notices in copies and modifications. The copyright holder     */
+/*    retains ownership of the original software; recipients retain */
+/*    rights in their own original contributions, subject to the    */
+/*    restrictions on distribution of the covered software.         */
+/*    Third-party components remain governed by their respective    */
+/*    licenses.                                                     */
+/*                                                                  */
+/* 4. Termination. The permissions granted by this license          */
+/*    terminate if the recipient materially breaches its terms.     */
+/*    Previously granted rights under other applicable licenses and */
+/*    statutory exceptions are unaffected.                          */
+/*                                                                  */
+/* 5. Disclaimer. THE SOFTWARE AND DOCUMENTATION ARE PROVIDED AS    */
+/*    IS, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,         */
+/*    INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE   */
+/*    AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY      */
+/*    APPLICABLE LAW, THE COPYRIGHT HOLDER SHALL NOT BE LIABLE FOR  */
+/*    ANY CLAIM, LOSS OR DAMAGES ARISING FROM USE OF OR INABILITY   */
+/*    TO USE THE SOFTWARE, WHETHER IN CONTRACT, TORT OR OTHERWISE.  */
+/*    NOTHING IN THIS LICENSE EXCLUDES LIABILITY THAT CANNOT        */
+/*    LAWFULLY BE EXCLUDED.                                         */
+/*                                                                  */
+/* 6. Additional permissions. Requests for redistribution or other  */
+/*    rights may be directed to the repository owner at             */
+/*    https://github.com/ltlfrari.                                  */
+/*------------------------------------------------------------------*/
+/*------------------------------------------------------------------*/
 /* DSLF     - Data Set List Facility                                */
 /*                                                                  */
 /* Presents a scrollable, persistent list of data set names,        */
@@ -138,6 +192,9 @@
 /*   2026-12-02 Blank line under the list name on the main panel.   */
 /*   2026-12-02 A plain Enter rechecks rejected text on the blank   */
 /*              row; ISPF does not return an unchanged row.         */
+/*   2026-12-03 License added as a comment block.                   */
+/*   2026-12-03 Panel library is now the placeholder                */
+/*              hlq.DSLF.PANELS, to be changed at install.          */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -150,7 +207,12 @@ tbname   = "DSLFTB2"           /* two columns: ZDSN ZDSND            */
 oldtb    = "DSLFTBL"           /* old two-column table (ZDSN ZDI)    */
 sepline  = copies("-", 60)     /* what a separator row displays      */
 oldopen  = 0                  /* old table is open (conversion)     */
-plibdsn  = "DAVE.DSLF.PANELS"
+/*------------------------------------------------------------------*/
+/* CHANGE THIS BEFORE USE: set plibdsn below to the location of the */
+/* DSLF panels, that is, the name of the data set on your system    */
+/* that holds them. hlq stands for your high-level qualifier.       */
+/*------------------------------------------------------------------*/
+plibdsn  = "hlq.DSLF.PANELS"
 libdefon = 0                  /* ISPPLIB LIBDEF is in effect        */
 tbopen   = 0                  /* DSLFTB2 is open in storage         */
 dirty    = 0                  /* table changed since last TBSAVE    */
@@ -1471,7 +1533,7 @@ do_dslist:
 /* find_row - position on, and read, the row whose ZDSN is exactly  */
 /* arg(1). Returns 0 if found, else the TBSKIP return code. TBSARG  */
 /* is not used: it takes a value ending in * as a prefix search, so */
-/* the mask DAVE.MISC* would "find" DAVE.MISC.CNTL.                 */
+/* the mask hlq.MISC* would "find" hlq.MISC.CNTL.                   */
 /*------------------------------------------------------------------*/
 find_row:
   address ispexec
