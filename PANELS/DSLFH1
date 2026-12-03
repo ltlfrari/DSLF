@@ -6,6 +6,7 @@
 +Enter on the Command line. List names are 1-16 characters.
 +
 +  LISTS (or PF11) Show the lists; enter S next to one to view it
++  CREATE name     Make a new, empty list and view it
 +  SAVE name       Save the list being viewed as a new list
 +  REPLACE name    Overwrite an existing list (DEFAULT allowed)
 +                  with the list being viewed
@@ -14,10 +15,10 @@
 +  DELETE name     Delete a list, after confirmation (not DEFAULT);
 +                  deleting the list being viewed returns to DEFAULT
 +
-+After SAVE, REPLACE or LOAD you are viewing the named list, and
-+changes are saved to it.
++After CREATE, SAVE, REPLACE or LOAD you are viewing the named
++list, and changes are saved to it.
 +
-+%TSO DSLF name+starts with that list. Without a name the list
-+DEFAULT is used.
++%TSO DSLF name+starts with that list, creating it empty if there
++is none. Without a name the list DEFAULT is used.
 )PROC
 )END

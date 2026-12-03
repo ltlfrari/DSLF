@@ -107,6 +107,8 @@
 /* drops it. Enter with nothing changed checks it again.            */
 /*                                                                  */
 /* Named lists. Command ===> accepts (names are 1-16 characters):   */
+/*   CREATE name     - make a new, empty list; refused if that      */
+/*                     list already exists                          */
 /*   SAVE name       - save the list being viewed as a new list;    */
 /*                     refused if that list already exists          */
 /*   REPLACE name    - overwrite an existing list (DEFAULT may be   */
@@ -120,9 +122,11 @@
 /*   DELETE name     - delete a list after confirmation (popup      */
 /*                     DSLFPD); deleting the list being viewed      */
 /*                     drops back to DEFAULT. Not DEFAULT.          */
-/* After SAVE, REPLACE or LOAD the named list is the one viewed,    */
-/* and later changes are saved to it. TSO DSLF name starts with     */
-/* that list; with no name the list DEFAULT is used.                */
+/* After CREATE, SAVE, REPLACE or LOAD the named list is the one    */
+/* viewed, and later changes are saved to it. TSO DSLF name starts  */
+/* with that list, creating it empty if there is none; with no      */
+/* name the list DEFAULT is used. A list name starts with A-Z, @,   */
+/* # or $; the rest may also be 0-9, _ or -.                        */
 /*                                                                  */
 /* DEFAULT is ISPF table DSLFTB2. Every other list has its own      */
 /* table, DSLLnnnn; the catalog table DSLFCAT maps list names to    */
@@ -195,10 +199,12 @@
 /*   2026-12-03 License added as a comment block.                   */
 /*   2026-12-03 Panel library is now the placeholder                */
 /*              hlq.DSLF.PANELS, to be changed at install.          */
+/*   2026-12-03 CREATE command; TSO DSLF name creates a missing     */
+/*              list; a name that is too long is reported as such.  */
 /*------------------------------------------------------------------*/
 
 trace off
-parse upper arg startname .
+parse upper arg startname startrest
 address ispexec
 signal on syntax name rexx_err
 signal on halt   name rexx_err
@@ -277,16 +283,26 @@ end
 
 call ensure_blank_row
 
-if startname <> "" & startname <> "DEFAULT" then do
-  call list_table startname
-  starttb = result
-  if starttb = "" then do
-    zerrsm = "List not found"
-    zerrlm = "DSLF056 List" startname "not found; showing DEFAULT"
-    "SETMSG MSG(ISRZ002)"
+if startname <> "" then do
+  if strip(startrest) <> "" then
+    call say_msg "One name only", ,
+                 "DSLF066 Use TSO DSLF name; showing DEFAULT"
+  else if \check_list(startname, "; showing DEFAULT") then nop
+  else if startname <> "DEFAULT" then do
+    call list_table startname
+    starttb = result
+    if starttb <> "" then
+      call switch_list startname, starttb
+    else do
+      call create_list startname
+      starttb = result
+      if starttb <> "" then do
+        call switch_list startname, starttb
+        if result = 0 then
+          call say_msg "List created", "DSLF069 Created list" startname
+      end
+    end
   end
-  else
-    call switch_list startname, starttb
 end
 
 /*------------------------------------------------------------------*/
@@ -726,19 +742,19 @@ rexx_err:
   exit 12
 
 /*------------------------------------------------------------------*/
-/* list_command - carry out SAVE, REPLACE, LOAD, RENAME or DELETE   */
-/* typed on Command ===>.                                           */
+/* list_command - carry out CREATE, SAVE, REPLACE, LOAD, RENAME,    */
+/* DELETE or LISTS typed on Command ===>.                           */
 /*------------------------------------------------------------------*/
 list_command:
   address ispexec
   parse upper arg verb name1 name2 extra
   if verb = "LOAD" & name1 = "" then name1 = "DEFAULT"
   select
-    when wordpos(verb, "SAVE REPLACE LOAD DELETE") > 0 then
+    when wordpos(verb, "CREATE SAVE REPLACE LOAD DELETE") > 0 then
       if name1 = "" | name2 <> "" then
         call say_msg "Name needed", "DSLF066 Use" verb "name"
-      else if \valid_list(name1) then
-        call say_msg "Invalid list name", "DSLF054 Invalid list name:" name1
+      else if \check_list(name1) then nop
+      else if verb = "CREATE"  then call cmd_create name1
       else if verb = "SAVE"    then call cmd_save name1
       else if verb = "REPLACE" then call cmd_replace name1
       else if verb = "LOAD"    then call cmd_load name1
@@ -750,15 +766,29 @@ list_command:
     when verb = "RENAME" then
       if name2 = "" | extra <> "" then
         call say_msg "Two names needed", "DSLF066 Use RENAME oldname newname"
-      else if \valid_list(name1) then
-        call say_msg "Invalid list name", "DSLF054 Invalid list name:" name1
-      else if \valid_list(name2) then
-        call say_msg "Invalid list name", "DSLF054 Invalid list name:" name2
+      else if \check_list(name1) then nop
+      else if \check_list(name2) then nop
       else call cmd_rename name1, name2
     otherwise
       call say_msg "Invalid command", "DSLF066 Invalid command:" verb ,
-                   "- use LISTS, SAVE, REPLACE, LOAD, RENAME or DELETE"
+                   "- use LISTS, CREATE, SAVE, REPLACE, LOAD, RENAME or DELETE"
   end
+  return
+
+cmd_create:
+  crename = arg(1)
+  call list_table crename
+  if result <> "" then do
+    call say_msg "List already exists", "DSLF055 List" crename ,
+                 "already exists; use LOAD" crename
+    return
+  end
+  call create_list crename
+  cretb = result
+  if cretb = "" then return
+  call switch_list crename, cretb
+  if result = 0 then
+    call say_msg "List created", "DSLF069 Created list" crename
   return
 
 cmd_save:
@@ -987,6 +1017,22 @@ say_msg:
   address ispexec "SETMSG MSG(ISRZ002)"
   return
 
+/*------------------------------------------------------------------*/
+/* check_list - 1 if arg(1) can be a list name. Otherwise say why,  */
+/* with arg(2) added to the long message, and return 0.             */
+/*------------------------------------------------------------------*/
+check_list:
+  cknm = arg(1)
+  ckmore = arg(2)
+  if valid_list(cknm) then return 1
+  if length(cknm) > 16 then
+    call say_msg "List name too long", ,
+                 "DSLF054 List name over 16 characters:" cknm || ckmore
+  else
+    call say_msg "Invalid list name", ,
+                 "DSLF054 Invalid list name:" cknm || ckmore
+  return 0
+
 valid_list:
   procedure
   nm = arg(1)
@@ -1082,6 +1128,34 @@ cat_close:                        /* arg(1) = 1 to write it out      */
     "TBEND" cattb
   catopen = 0
   return ccrc
+
+/*------------------------------------------------------------------*/
+/* create_list - make an empty table for the new list arg(1) and    */
+/* add it to the catalog. Returns the table name, or "" if that     */
+/* failed. REPLACE: a stray table of that name is not reused.       */
+/*------------------------------------------------------------------*/
+create_list:
+  address ispexec
+  mkname = arg(1)
+  call new_table
+  mktb = result
+  if mktb = "" then return ""
+  "TBCREATE" mktb "NAMES(ZDSN,ZDSND) WRITE REPLACE"
+  mkrc = rc
+  if mkrc <= 4 then do
+    "TBCLOSE" mktb "LIBRARY(ISPTABL)"
+    mkrc = rc
+    if mkrc <> 0 then "TBEND" mktb
+  end
+  else mkrc = max(mkrc, 8)
+  if mkrc <> 0 then do
+    call say_msg "Create failed", "DSLF065 Cannot write table" mktb ,
+                 "for list" mkname "- rc="mkrc
+    return ""
+  end
+  call cat_add mkname, mktb
+  if result <> 0 then return ""
+  return mktb
 
 list_table:                       /* table of list arg(1), or ""     */
   address ispexec
