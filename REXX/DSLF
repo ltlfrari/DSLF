@@ -201,6 +201,8 @@
 /*              hlq.DSLF.PANELS, to be changed at install.          */
 /*   2026-12-03 CREATE command; TSO DSLF name creates a missing     */
 /*              list; a name that is too long is reported as such.  */
+/*   2026-12-03 B/V/E on a PDS with no members gives DSLF070        */
+/*              instead of the ISRB009 dialog error popup.          */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -534,6 +536,11 @@ do forever
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
         "SETMSG MSG(ISRZ002)"
       end
+      else if no_members(zdsn) then do
+        zerrsm = "No members"
+        zerrlm = "DSLF070 No members in data set:" nobase
+        "SETMSG MSG(ISRZ002)"
+      end
       else if \members_match(zdsn) then do
         zerrsm = "No matching members"
         zerrlm = "DSLF050 No members match" nomatch "in" nobase
@@ -552,6 +559,11 @@ do forever
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
         "SETMSG MSG(ISRZ002)"
       end
+      else if no_members(zdsn) then do
+        zerrsm = "No members"
+        zerrlm = "DSLF070 No members in data set:" nobase
+        "SETMSG MSG(ISRZ002)"
+      end
       else if \members_match(zdsn) then do
         zerrsm = "No matching members"
         zerrlm = "DSLF050 No members match" nomatch "in" nobase
@@ -568,6 +580,11 @@ do forever
       if \dsn_cataloged(zdsn) then do
         zerrsm  = "DSN not found"
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
+        "SETMSG MSG(ISRZ002)"
+      end
+      else if no_members(zdsn) then do
+        zerrsm = "No members"
+        zerrlm = "DSLF070 No members in data set:" nobase
         "SETMSG MSG(ISRZ002)"
       end
       else if \members_match(zdsn) then do
@@ -1536,6 +1553,33 @@ recheck_entry:
   call ensure_blank_row
   dirty = 1
   return
+
+/*------------------------------------------------------------------*/
+/* no_members - 1 if arg(1), less any (member) part, is a PDS with  */
+/* no members. BROWSE/VIEW/EDIT of one otherwise end in the ISPF    */
+/* Dialog Error popup ISRB009. Sets nobase for DSLF070. Anything    */
+/* else, or any LM service failure, returns 0.                      */
+/*------------------------------------------------------------------*/
+no_members:
+  address ispexec
+  call base_dsn arg(1)
+  nobase = result
+  if listdsi("'"nobase"' NORECALL") <> 0 then return 0
+  if left(sysdsorg, 2) <> "PO" then return 0
+  nmres = 0
+  "LMINIT DATAID(NMID) DATASET('"nobase"') ENQ(SHR)"
+  if rc = 0 then do
+    "LMOPEN DATAID("nmid") OPTION(INPUT)"
+    if rc = 0 then do
+      nmname = ""
+      "LMMLIST DATAID("nmid") OPTION(LIST) MEMBER(NMNAME)"
+      if rc = 4 | rc = 8 then nmres = 1    /* nothing to list        */
+      "LMMLIST DATAID("nmid") OPTION(FREE)"
+      "LMCLOSE DATAID("nmid")"
+    end
+    "LMFREE DATAID("nmid")"
+  end
+  return nmres
 
 /*------------------------------------------------------------------*/
 /* members_match - for a name like DSN(PATTERN) return 1 if the     */
