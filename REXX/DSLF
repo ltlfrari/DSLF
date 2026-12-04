@@ -203,6 +203,7 @@
 /*              list; a name that is too long is reported as such.  */
 /*   2026-12-03 B/V/E on a PDS with no members gives DSLF070        */
 /*              instead of the ISRB009 dialog error popup.          */
+/*   2026-12-03 SF on a PDS with no members gives DSLF070 too.      */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -603,6 +604,11 @@ do forever
       if \dsn_cataloged(zdsn) then do
         zerrsm  = "DSN not found"
         zerrlm  = "DSLF011 Data set not cataloged:" zdsn
+        "SETMSG MSG(ISRZ002)"
+      end
+      else if no_members(zdsn) then do
+        zerrsm = "No members"
+        zerrlm = "DSLF070 No members in data set:" nobase
         "SETMSG MSG(ISRZ002)"
       end
       else do
@@ -1557,8 +1563,9 @@ recheck_entry:
 /*------------------------------------------------------------------*/
 /* no_members - 1 if arg(1), less any (member) part, is a PDS with  */
 /* no members. BROWSE/VIEW/EDIT of one otherwise end in the ISPF    */
-/* Dialog Error popup ISRB009. Sets nobase for DSLF070. Anything    */
-/* else, or any LM service failure, returns 0.                      */
+/* Dialog Error popup ISRB009, and SuperC has nothing to search.    */
+/* Sets nobase for DSLF070. Anything else, or any LM service        */
+/* failure, returns 0.                                              */
 /*------------------------------------------------------------------*/
 no_members:
   address ispexec
