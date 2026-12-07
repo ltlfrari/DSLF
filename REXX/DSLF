@@ -204,6 +204,7 @@
 /*   2026-12-03 B/V/E on a PDS with no members gives DSLF070        */
 /*              instead of the ISRB009 dialog error popup.          */
 /*   2026-12-03 SF on a PDS with no members gives DSLF070 too.      */
+/*   2026-12-07 A hyphen in a data set name is now invalid.         */
 /*------------------------------------------------------------------*/
 
 trace off
@@ -1449,7 +1450,7 @@ valid_dsn:
   p = pos("(", dsn)
   if p > 0 then do              /* one (member or pattern) at end   */
     if right(dsn, 1) <> ")" then return 0
-    if \valid_part(substr(dsn, p + 1, length(dsn) - p - 1), "") then
+    if \valid_part(substr(dsn, p + 1, length(dsn) - p - 1)) then
       return 0
     dsn = left(dsn, p - 1)
   end
@@ -1457,23 +1458,23 @@ valid_dsn:
   if right(dsn, 1) = "." then return 0
   do while dsn <> ""
     parse var dsn qual "." dsn
-    if \valid_part(qual, "-") then return 0
+    if \valid_part(qual) then return 0
   end
   return 1
 
 /*------------------------------------------------------------------*/
 /* valid_part - 1 if arg(1) is a valid qualifier or member name:    */
-/* first character A-Z @ # $, the rest also 0-9 and any character   */
-/* in arg(2) (hyphen, for a qualifier). The wildcards * and % may   */
+/* first character A-Z @ # $, the rest also 0-9. A hyphen is not    */
+/* allowed. The wildcards * and % may                               */
 /* appear anywhere. At most 8 characters, not counting any *.       */
 /*------------------------------------------------------------------*/
 valid_part:
   procedure
-  parse arg part, extra
+  parse arg part
   first = "ABCDEFGHIJKLMNOPQRSTUVWXYZ@#$*%"
   if part = "" then return 0
   if verify(left(part, 1), first) > 0 then return 0
-  if verify(part, first"0123456789"extra) > 0 then return 0
+  if verify(part, first"0123456789") > 0 then return 0
   return length(space(translate(part, " ", "*"), 0)) <= 8
 
 /*------------------------------------------------------------------*/
